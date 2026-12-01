@@ -101,4 +101,30 @@ describe("scheduler", () => {
     s.release("t1");
     expect(s.take().map((t) => t.id)).toEqual(["t2"]);
   });
+
+  it("starts a waiting task beside its lane once it is made parallel, within the repo cap", () => {
+    const s = createScheduler({ maxPerRepo: () => 2 });
+    s.enqueue({ id: "t1", repoId: "r", branch: "head", lane: "pr/1", parallel: false });
+    s.take();
+    s.enqueue({ id: "t2", repoId: "r", branch: null, lane: "pr/1", parallel: false });
+    s.enqueue({ id: "t3", repoId: "r", branch: null, lane: "pr/1", parallel: false });
+    expect(s.take()).toEqual([]);
+
+    s.setParallel("t2", true);
+    s.setParallel("t3", true);
+    expect(s.take().map((t) => t.id)).toEqual(["t2"]);
+    expect(s.activeIds()).toEqual(["t1", "t2"]);
+    expect(s.queuedIds()).toEqual(["t3"]);
+  });
+
+  it("ignores setParallel for unknown or running tasks", () => {
+    const s = createScheduler({ maxPerRepo: () => 3 });
+    s.enqueue({ id: "t1", repoId: "r", branch: null, lane: "pr/1", parallel: false });
+    s.take();
+    s.setParallel("t1", true);
+    s.setParallel("nope", true);
+    s.enqueue({ id: "t2", repoId: "r", branch: null, lane: "pr/1", parallel: false });
+    expect(s.take()).toEqual([]);
+    expect(s.queuedIds()).toEqual(["t2"]);
+  });
 });

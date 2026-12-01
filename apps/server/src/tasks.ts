@@ -59,6 +59,7 @@ export type TaskPipeline = Pick<
   | "archive"
   | "unarchive"
   | "stop"
+  | "runInParallel"
   | "delete"
   | "respond"
   | "answerQuestion"
@@ -519,6 +520,13 @@ export function taskRoutes(
      * A task waiting at a gate keeps its gate, and Resume puts it back there.
      */
     routes.post("/:id/stop", async (c) => c.json<Task>(await pipeline.stop(c.req.param("id"))));
+
+    /**
+     * Run now: lets a queued PR task start alongside a running task on the
+     * same PR (it still waits for a free slot in its repo); 409 unless it is
+     * a queued PR task.
+     */
+    routes.post("/:id/parallel", (c) => c.json<Task>(pipeline.runInParallel(c.req.param("id"))));
 
     /**
      * Deletes a task with its worktree, local branch (kept for PR tasks) and

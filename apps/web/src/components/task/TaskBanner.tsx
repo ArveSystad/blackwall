@@ -1,5 +1,7 @@
 import { ciNeedsYou, IMPORT_INTERRUPTED_ERROR, type Task } from "@blackwall/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { Fragment, type ReactNode } from "react";
 import { focusTaskChat } from "../../chat";
 import { cn } from "../../lib/utils";
 import { queryKeys, tasksQuery } from "../../query";
@@ -11,7 +13,16 @@ import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { Kbd } from "../ui/kbd";
 import { useArchive } from "../use-archive-launches";
-import { answerGate, approvePlan, archive, fixCi, resume, type PlanComment } from "./actions";
+import { waitingFor } from "../use-same-branch-choice";
+import {
+  answerGate,
+  approvePlan,
+  archive,
+  fixCi,
+  resume,
+  runNow,
+  type PlanComment,
+} from "./actions";
 import type { TaskAction } from "./use-task-action";
 
 export interface BannerCounts {
@@ -151,9 +162,69 @@ function WaitingBanner({ task, onTab }: { task: Task; onTab: (tab: TaskTab) => v
 }
 
 /**
+ * A queued PR task waiting behind running tasks on the same pull request:
+ * names and links them, with Run now to start it alongside. Just `error`
+ * (or nothing) when it waits on nothing there.
+ */
+function QueuedBanner({
+  task,
+  action,
+  error,
+}: {
+  task: Task;
+  action: TaskAction;
+  error: ReactNode;
+}) {
+  const tasks = useQuery(tasksQuery);
+  const blockers = waitingFor(tasks.data ?? [], task);
+  if (blockers.length === 0) return error ? <div className="px-5 pt-3">{error}</div> : null;
+  return (
+    <div className="flex flex-col gap-1.5 px-5 pt-3">
+      <div
+        role="status"
+        className="bw-chamfer flex flex-wrap items-center gap-3.5 bg-sidebar px-4 py-3.5 [--bw-chamfer-line:var(--border-strong)]"
+      >
+        <PausedIcon size="lg" className="text-muted-foreground" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span className="font-semibold text-foreground-strong">
+            Waiting for another task on this pull request
+          </span>
+          <span className="text-[12.5px]">
+            Queued behind{" "}
+            {blockers.map((blocker, i) => (
+              <Fragment key={blocker.id}>
+                {i > 0 && (i === blockers.length - 1 ? " and " : ", ")}
+                <Link
+                  to="/tasks/$taskId"
+                  params={{ taskId: blocker.id }}
+                  className="font-medium text-foreground"
+                >
+                  {blocker.title}
+                </Link>
+              </Fragment>
+            ))}{" "}
+            (running). Run now starts it alongside in its own worktree; their pushes can conflict.
+          </span>
+        </div>
+        <Button
+          variant="primary"
+          disabled={action.pending}
+          onClick={() => void runNow(action, task)}
+        >
+          Run now
+        </Button>
+      </div>
+      {error}
+    </div>
+  );
+}
+
+/**
  * Needs-you banner (a gate, or failed CI on a done task with Fix CI), or the
  * interrupted / failed card with Resume (and Archive once it delivered), or
- * the waiting card of a task split into subtasks. Nothing for other states.
+ * the waiting card of a task split into subtasks, or the queued card of a PR
+ * task waiting behind another on its pull request, with Run now. Nothing for
+ * other states.
  */
 export function TaskBanner({
   task,
@@ -312,6 +383,8 @@ export function TaskBanner({
   }
 
   if (task.status === "waiting") return <WaitingBanner task={task} onTab={onTab} />;
+
+  if (task.status === "queued") return <QueuedBanner task={task} action={action} error={error} />;
 
   return error ? <div className="px-5 pt-3">{error}</div> : null;
 }

@@ -23,7 +23,8 @@ export type Scheduler = ReturnType<typeof createScheduler>;
  * FIFO admission control for running tasks: at most `maxPerRepo` tasks run
  * per repo, and only one per branch or lane, except that a `parallel` task
  * starts regardless of the others on its branch or lane (only its own flag
- * counts). Different repos are independent. Only
+ * counts; {@link setParallel} can set it while the task waits). Different
+ * repos are independent. Only
  * running tasks hold a slot; a task waiting on the user is released and
  * enqueued again once answered. Nothing starts in a `held` repo.
  */
@@ -84,6 +85,15 @@ export function createScheduler({ maxPerRepo, held }: SchedulerOptions) {
     setBranch(taskId: string, branch: string | null): void {
       const task = active.get(taskId);
       if (task) task.branch = branch;
+    },
+
+    /**
+     * Updates a queued task's `parallel` flag (e.g. Run now on a task waiting
+     * behind another on its pull request). Does nothing unless it is queued.
+     */
+    setParallel(taskId: string, parallel: boolean): void {
+      const task = queue.find((t) => t.id === taskId);
+      if (task) task.parallel = parallel;
     },
 
     /** Frees a running task's slot. */

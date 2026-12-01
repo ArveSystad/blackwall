@@ -460,6 +460,14 @@ export function stopTask(taskId: string): Promise<Task> {
 }
 
 /**
+ * Run now: lets a queued PR task start alongside the task it waits behind on
+ * the same pull request; it still waits for a free slot in its repo.
+ */
+export function runTaskNow(taskId: string): Promise<Task> {
+  return request(`${taskPath(taskId)}/parallel`, taskSchema, { method: "POST" });
+}
+
+/**
  * Deletes a task with its worktree and history; a delivered task keeps its
  * local branch and everything it sent.
  */

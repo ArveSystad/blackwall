@@ -643,6 +643,46 @@ describe("pipeline engine", () => {
       gates.get(waits.id)!();
       await settle(h.engine);
     });
+
+    it("runs a waiting task now", async () => {
+      const { gates, stages } = gated();
+      const h = harness(() => ({}), { stages });
+      const first = onPr();
+      const waits = onPr();
+      for (const t of [first, waits]) h.engine.enqueue(t.id);
+      await vi.waitFor(() => expect(gates.has(first.id)).toBe(true));
+      expect(task(waits.id).status).toBe("queued");
+
+      expect(h.engine.runInParallel(waits.id).parallel).toBe(true);
+      await vi.waitFor(() => expect(gates.has(waits.id)).toBe(true));
+      expect(task(first.id).status).toBe("running");
+      expect(task(waits.id).parallel).toBe(true);
+      for (const t of [first, waits]) gates.get(t.id)!();
+      await settle(h.engine);
+    });
+
+    it("refuses run now for non-queued or non-PR tasks", async () => {
+      const { gates, stages } = gated();
+      const h = harness(() => ({}), { stages });
+      const running = onPr();
+      h.engine.enqueue(running.id);
+      await vi.waitFor(() => expect(gates.has(running.id)).toBe(true));
+      expect(() => h.engine.runInParallel(running.id)).toThrow(TaskStateError);
+
+      const freeText = seedTask();
+      expect(task(freeText.id).status).toBe("queued");
+      expect(() => h.engine.runInParallel(freeText.id)).toThrow(TaskStateError);
+      expect(task(freeText.id).parallel).toBe(false);
+      gates.get(running.id)!();
+      await settle(h.engine);
+    });
+
+    it("a repeat call returns the task", () => {
+      const h = harness();
+      const queued = onPr({ parallel: true });
+      expect(h.engine.runInParallel(queued.id)).toEqual(task(queued.id));
+      expect(task(queued.id).status).toBe("queued");
+    });
   });
 
   it("marks running tasks interrupted and schedules queued ones on recovery", async () => {

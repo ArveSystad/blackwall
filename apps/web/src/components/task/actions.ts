@@ -6,6 +6,7 @@ import {
   reReviewPullRequest,
   respondToGate,
   resumeTask,
+  runTaskNow,
   stopTask,
   unarchiveTask,
 } from "../../api";
@@ -50,6 +51,11 @@ export function resume(action: TaskAction, task: Task, message?: string) {
 /** Stops a queued, running or waiting task; Resume continues it later. */
 export function stop(action: TaskAction, task: Task) {
   return action.run("Stop", () => stopTask(task.id));
+}
+
+/** Starts a queued PR task alongside the task it waits behind on the same pull request. */
+export function runNow(action: TaskAction, task: Task) {
+  return action.run("Run now", () => runTaskNow(task.id));
 }
 
 /** Moves a done task to the repo's archive, out of the inbox. */

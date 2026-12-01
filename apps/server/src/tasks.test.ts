@@ -297,6 +297,12 @@ describe("pipeline task routes", () => {
       stop: vi.fn(async (id: string) =>
         repositories.tasks.update(id, { status: "interrupted", error: "Stopped by you" }),
       ),
+      runInParallel: vi.fn((id: string) => {
+        const task = repositories.tasks.get(id);
+        if (!task) throw new TaskNotFoundError(id);
+        if (task.status !== "queued") throw new TaskStateError(`Task ${id} is ${task.status}`);
+        return repositories.tasks.update(id, { parallel: true });
+      }),
       delete: vi.fn(async (id: string) => {
         const task = repositories.tasks.get(id);
         if (!task) throw new TaskNotFoundError(id);
@@ -402,6 +408,22 @@ describe("pipeline task routes", () => {
     expect(res.status).toBe(200);
     expect(taskSchema.parse(await res.json()).archivedAt).toBeNull();
     expect(pipeline.unarchive).toHaveBeenCalledWith(task.id);
+  });
+
+  it("runs a queued PR task now: 200 with the task, 409 unless queued, 404 when unknown", async () => {
+    const task = seedTask();
+    const res = await request(`/api/tasks/${task.id}/parallel`, { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(taskSchema.parse(await res.json()).parallel).toBe(true);
+    expect(pipeline.runInParallel).toHaveBeenCalledWith(task.id);
+
+    repositories.tasks.update(task.id, { status: "running" });
+    const refused = await request(`/api/tasks/${task.id}/parallel`, { method: "POST" });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: `Task ${task.id} is running` });
+
+    const missing = await request("/api/tasks/nope/parallel", { method: "POST" });
+    expect(missing.status).toBe(404);
   });
 
   it("fixes a done task's CI: 200 with the task, 409 when the task is not done", async () => {
@@ -712,6 +734,7 @@ describe("new tasks", () => {
       refreshPullRequest: vi.fn(),
       reReviewPullRequest: vi.fn(),
       stop: vi.fn(),
+      runInParallel: vi.fn(),
       delete: vi.fn(),
       respond: vi.fn(),
       answerQuestion: vi.fn(),

@@ -2261,6 +2261,28 @@ export function createPipelineEngine({
     stop,
 
     /**
+     * Run now: lets a queued pull request task start alongside the task it
+     * waits behind on the same pull request, as choosing Run now at creation
+     * does. It still waits for a free slot in its repo. A task not in the
+     * queue yet (say, its gate answer still pending) picks the flag up when
+     * it is enqueued. Calling it again returns the task unchanged.
+     */
+    runInParallel(taskId: string): Task {
+      const task = getTask(taskId);
+      if (task.origin.kind !== "github-pr") {
+        throw new TaskStateError(`Task ${taskId} does not work on a pull request`);
+      }
+      if (task.status !== "queued") {
+        throw new TaskStateError(`Task ${taskId} is ${task.status}, not queued`);
+      }
+      if (task.parallel) return task;
+      const saved = saveTask(taskId, { parallel: true });
+      scheduler.setParallel(taskId, true);
+      pump();
+      return saved;
+    },
+
+    /**
      * Deletes a task with its worktree, its local branch (kept for PR tasks,
      * which work on an existing branch) and its history. A delivered task
      * keeps its local branch too, and everything it sent (pushed branch, pull

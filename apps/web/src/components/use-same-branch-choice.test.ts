@@ -1,7 +1,7 @@
 import type { Task, TaskOrigin } from "@blackwall/shared";
 import { describe, expect, it } from "vitest";
 import { makeTask } from "../test-fixtures";
-import { busySiblings } from "./use-same-branch-choice";
+import { busySiblings, waitingFor } from "./use-same-branch-choice";
 
 const prOrigin = (number: number, owner = "acme", repo = "app"): TaskOrigin => ({
   kind: "github-pr",
@@ -86,5 +86,31 @@ describe("busySiblings", () => {
         "r1",
       ),
     ).toEqual([]);
+  });
+});
+
+describe("waitingFor", () => {
+  it("returns the running tasks on the same PR", () => {
+    const waits = prTask({ repoId: "r1", origin: pr42 });
+    const running = prTask({ repoId: "r1", origin: pr42, status: "running" });
+    const otherPr = prTask({ repoId: "r1", origin: prOrigin(43), status: "running" });
+    expect(waitingFor([waits, running, otherPr], waits)).toEqual([running]);
+  });
+
+  it("leaves out queued and needs-you siblings and the task itself", () => {
+    const waits = prTask({ repoId: "r1", origin: pr42 });
+    const queued = prTask({ repoId: "r1", origin: pr42 });
+    const atGate = prTask({ repoId: "r1", origin: pr42, status: "needs-you" });
+    expect(waitingFor([waits, queued, atGate], waits)).toEqual([]);
+  });
+
+  it("returns nothing when the task is parallel, not queued or not a PR task", () => {
+    const running = prTask({ repoId: "r1", origin: pr42, status: "running" });
+    const parallel = prTask({ repoId: "r1", origin: pr42, parallel: true });
+    const atGate = prTask({ repoId: "r1", origin: pr42, status: "needs-you" });
+    const freeText = makeTask({ repoId: "r1" });
+    for (const task of [parallel, atGate, freeText]) {
+      expect(waitingFor([running, task], task)).toEqual([]);
+    }
   });
 });

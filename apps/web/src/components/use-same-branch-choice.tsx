@@ -29,6 +29,19 @@ export function busySiblings(tasks: readonly Task[], origin: TaskOrigin, repoId:
 }
 
 /**
+ * The tasks a queued PR task waits behind: running tasks on the same pull
+ * request, as the scheduler keeps one per pull request unless the task is
+ * `parallel`. Queued siblings and those waiting at a gate hold no slot. Empty
+ * unless `task` is queued and not parallel.
+ */
+export function waitingFor(tasks: readonly Task[], task: Task): Task[] {
+  if (task.status !== "queued" || task.parallel) return [];
+  return busySiblings(tasks, task.origin, task.repoId).filter(
+    (t) => t.id !== task.id && t.status === "running",
+  );
+}
+
+/**
  * Asks whether a new PR task runs now or waits when another task on the same
  * pull request is queued or running, going by the cached task list. Render
  * `dialog`; `askSameBranch` resolves undefined when there is nothing to ask.
