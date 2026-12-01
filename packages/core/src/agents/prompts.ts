@@ -232,9 +232,11 @@ export function subagentGuide(cli: AgentCli, profile: PermissionProfile): string
 const ILLUSTRATIONS = [
   "## Illustrations",
   "",
-  "When the user asks for a sketch, mockup, diagram or illustration, you may include one self-contained ```svg fenced block in `reply`: set `viewBox`, keep it under 100 KB, and use no scripts, event handlers, `<foreignObject>` or external references (links, images, fonts).",
-  "Prefer the app's palette: cyan, magenta and green strokes and text on a dark background (draw a dark background rect).",
-  "Outside the chat it shows as code, so never put SVG in task descriptions or messages to tasks.",
+  "When the user asks for a diagram, sketch, mockup or illustration (or, in Discover, when the structure is easier to see than to read), you may include one fenced diagram block in `reply`.",
+  "Prefer a ```mermaid fenced block for flowcharts, sequence diagrams and component or architecture diagrams. Use plain Mermaid syntax with an `accTitle:` line naming the diagram. Don't use `%%{init}%%` directives, `click` callbacks or styling (the app sets the colours), and keep it under 50 KB.",
+  "Use a self-contained ```svg fenced block only for free-form sketches and mockups that Mermaid can't express: set `viewBox`, keep it under 100 KB, and use no scripts, event handlers, `<foreignObject>` or external references (links, images, fonts).",
+  "In SVG, prefer the app's palette: cyan, magenta and green strokes and text on a dark background (draw a dark background rect).",
+  "Outside the chat both show as code, so never put Mermaid or SVG in task descriptions or messages to tasks.",
 ] as const;
 
 /**

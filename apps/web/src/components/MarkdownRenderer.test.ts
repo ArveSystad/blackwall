@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownRenderer } from "./MarkdownRenderer";
+import { createMermaidRenderer, setMermaidRendererForTests } from "./mermaid-diagram";
 
 const render = (src: string) => renderToStaticMarkup(createElement(MarkdownRenderer, null, src));
 
@@ -107,5 +108,46 @@ describe("MarkdownRenderer illustrations", () => {
   it("keeps other fences as code", () => {
     stubParser();
     expect(illustrated("```ts\nconst a = 1;\n```")).toContain("<pre");
+  });
+
+  describe("mermaid", () => {
+    const mermaidFence = "```mermaid\ngraph TD\n  a --> b\n```";
+
+    afterEach(() => {
+      setMermaidRendererForTests(createMermaidRenderer());
+    });
+
+    it("keeps mermaid fences as code without the prop", () => {
+      const html = render(mermaidFence);
+      expect(html).toContain("<pre");
+      expect(html).toContain("language-mermaid");
+    });
+
+    it("shows code until a diagram is drawn", () => {
+      const html = illustrated(mermaidFence);
+      expect(html).toContain("<pre");
+      expect(html).toContain("language-mermaid");
+      expect(html).not.toContain("<svg");
+      expect(html).not.toContain("<img");
+    });
+
+    it("shows a diagram drawn earlier on the first paint", () => {
+      const peek = vi.fn(() => ({ url: "data:image/svg+xml;charset=utf-8,%3Csvg", alt: "Flow" }));
+      setMermaidRendererForTests({ peek, render: vi.fn() });
+      const html = illustrated(mermaidFence);
+      expect(peek).toHaveBeenCalledWith("graph TD\n  a --> b", "dark");
+      expect(html).toContain("<img");
+      expect(html).toContain('alt="Flow"');
+      expect(html).toContain("Source");
+      expect(html).not.toContain("language-mermaid");
+      expect(html).not.toContain("<svg");
+    });
+
+    it("shows code for a diagram that failed to draw", () => {
+      setMermaidRendererForTests({ peek: () => null, render: vi.fn() });
+      const html = illustrated(mermaidFence);
+      expect(html).toContain("language-mermaid");
+      expect(html).not.toContain("<img");
+    });
   });
 });

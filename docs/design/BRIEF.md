@@ -477,7 +477,7 @@ repos in conversation, with diagrams.
   mid-answer; it counts as read once open in Discover while Discover shows.
 - **Focus**: the composer takes focus after the first send, "New exploration" (or `N`) and Delete.
   Row clicks and mode switches never move focus.
-- **Diagrams** are the chat's SVG illustrations, capped at the reading column and 480px tall.
+- **Diagrams** are the chat's Mermaid and SVG illustrations, capped at the reading column and 480px tall.
 - **Voice** in Discover goes into the open exploration (no side chat opens); on the start state it
   asks you to type the first question.
 - **Hand-off**: the assistant may propose a backlog task in any repo in scope, reading the others;

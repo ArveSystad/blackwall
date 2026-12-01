@@ -230,6 +230,9 @@ describe("chat prompts", () => {
     expect(prompt).toContain("```svg");
     expect(prompt).toContain("viewBox");
     expect(prompt).toContain("cyan");
+    expect(prompt).toContain("```mermaid");
+    expect(prompt).toContain("accTitle");
+    expect(prompt).toContain("flowcharts");
   });
 
   it("lists the chat's reference repos only when it has some", () => {
@@ -630,6 +633,7 @@ describe("exploration prompts", () => {
     expect(prompt).not.toContain("`message-task`");
     expect(prompt).not.toContain("`update-repo-env`");
     expect(prompt).toContain("## Illustrations");
+    expect(prompt).toContain("```mermaid");
     expect(prompt).toContain("/code/api");
   });
 });
