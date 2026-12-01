@@ -482,7 +482,7 @@ repos in conversation, with diagrams.
   asks you to type the first question.
 - **Hand-off**: the assistant may propose a backlog task in any repo in scope, reading the others;
   "Turn into task" files it in home with the other scope repos as references.
-- Explorations stay on this machine: they are neither synced nor merged on data import yet.
+- Explorations are not synced, but a data import merges them, with their repos mapped like everything else.
 
 ### Search palette (Ctrl+K)
 

@@ -3187,6 +3187,8 @@ export const DATA_IMPORT_TABLES = [
   "tasks",
   "backlogItems",
   "chatMessages",
+  "explorations",
+  "explorationMessages",
   "runs",
   "steps",
   "stepEvents",

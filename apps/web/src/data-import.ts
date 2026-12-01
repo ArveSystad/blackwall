@@ -6,6 +6,8 @@ const SUMMARY_TABLES: [DataImportTable, string, string][] = [
   ["runs", "run", "runs"],
   ["backlogItems", "backlog item", "backlog items"],
   ["chatMessages", "chat message", "chat messages"],
+  ["explorations", "exploration", "explorations"],
+  ["explorationMessages", "exploration message", "exploration messages"],
   ["memories", "memory", "memories"],
   ["repos", "repository", "repositories"],
   ["agents", "agent", "agents"],

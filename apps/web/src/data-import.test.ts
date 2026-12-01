@@ -32,6 +32,12 @@ describe("importSummary", () => {
     );
   });
 
+  it("names explorations and their messages", () => {
+    expect(importSummary(counts({ explorations: [2, 0], explorationMessages: [1, 0] }))).toBe(
+      "Imported 2 explorations and 1 exploration message; skipped 0 existing rows.",
+    );
+  });
+
   it("says when nothing was new", () => {
     expect(importSummary(counts({ tasks: [0, 3], stepEvents: [0, 9] }))).toBe(
       "Nothing new to import; skipped 12 existing rows.",

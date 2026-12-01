@@ -9,6 +9,7 @@ import {
   dataManifestSchema,
   remoteKey,
   type AgentClis,
+  type ChatAction,
   type DataImportCount,
   type DataImportDecisions,
   type DataImportTable,
@@ -324,6 +325,8 @@ export const MERGE_TABLES = [
   "tasks",
   "backlog_items",
   "chat_messages",
+  "explorations",
+  "exploration_messages",
   "runs",
   "steps",
   "step_events",
@@ -333,8 +336,8 @@ export const MERGE_TABLES = [
 ] as const;
 type MergeTable = (typeof MERGE_TABLES)[number];
 
-/** Tables an import leaves alone for now: Discover explorations stay on this machine. */
-export const UNMERGED_TABLES = ["explorations", "exploration_messages"] as const;
+/** Tables an import leaves alone; none at present. */
+export const UNMERGED_TABLES: readonly string[] = [];
 
 const COUNT_KEYS: Record<MergeTable, DataImportTable> = {
   connections: "connections",
@@ -344,6 +347,8 @@ const COUNT_KEYS: Record<MergeTable, DataImportTable> = {
   tasks: "tasks",
   backlog_items: "backlogItems",
   chat_messages: "chatMessages",
+  explorations: "explorations",
+  exploration_messages: "explorationMessages",
   runs: "runs",
   steps: "steps",
   step_events: "stepEvents",
@@ -522,6 +527,25 @@ export function mapFollowUps(followUps: FollowUp[], repoMap: IdMap): FollowUp[] 
   );
 }
 
+/**
+ * Chat actions with their repos mapped to this machine: an unmapped `repoId`
+ * is kept (the UI says the repo is gone), and `referenceRepoIds` drops repos
+ * that were not imported, leaving the key out when none remain.
+ */
+export function mapChatActions(actions: ChatAction[], repoMap: IdMap): ChatAction[] {
+  return actions.map((a) => {
+    if (a.kind === "update-repo-env") return { ...a, repoId: repoMap.get(a.repoId) ?? a.repoId };
+    if (a.kind !== "create-task") return a;
+    const { referenceRepoIds, ...rest } = a;
+    const refs = referenceRepoIds === undefined ? [] : mapRepoIds(referenceRepoIds, repoMap);
+    return {
+      ...rest,
+      ...(a.repoId === undefined ? {} : { repoId: repoMap.get(a.repoId) ?? a.repoId }),
+      ...(refs.length > 0 ? { referenceRepoIds: refs } : {}),
+    };
+  });
+}
+
 /** Subtasks with their repos mapped to this machine; those whose repo was not imported are dropped. */
 export function mapSubtasks(subtasks: Subtask[], repoMap: IdMap): Subtask[] {
   return subtasks.flatMap((s) => {
@@ -536,7 +560,8 @@ export function mapSubtasks(subtasks: Subtask[], repoMap: IdMap): Subtask[] {
  * see them at once. Rows already here win: only new rows are added, and rows
  * under a repo the user skipped, or under a parent that was not imported, are
  * left out. Repos map by {@link matchRepos} and the `decisions`, connections
- * and agents by id, then name. Imported running and queued tasks become
+ * and agents by id, then name. Explorations map their repo list and are left
+ * out when none of their repos is imported. Imported running and queued tasks become
  * `interrupted`, running steps and runs too, so nothing resumes on its own.
  * Settings (and the usage-limit state) are never imported.
  */
@@ -733,6 +758,33 @@ function mergeAttached(sqlite: Sqlite, decisions: DataImportDecisions): MergeRes
       continue;
     }
     insertChat({ ...row, repo_id: repoId });
+  }
+
+  const insertExploration = inserter("explorations");
+  for (const row of rows("explorations")) {
+    if (exists("explorations", row.id)) {
+      skip("explorations");
+      continue;
+    }
+    // An exploration needs at least one repo; left out when none was imported.
+    const repoIds = mapRepoIds(parse(row.repo_ids), repoMap);
+    if (repoIds.length === 0) {
+      skip("explorations");
+      continue;
+    }
+    insertExploration({ ...row, repo_ids: JSON.stringify(repoIds) });
+  }
+
+  const insertExplorationMessage = inserter("exploration_messages");
+  for (const row of rows("exploration_messages")) {
+    if (exists("exploration_messages", row.id) || !exists("explorations", row.exploration_id)) {
+      skip("exploration_messages");
+      continue;
+    }
+    insertExplorationMessage({
+      ...row,
+      actions: JSON.stringify(mapChatActions(parse(row.actions), repoMap)),
+    });
   }
 
   const insertRun = inserter("runs");

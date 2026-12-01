@@ -7,6 +7,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -128,7 +129,23 @@ async function seed(r: Repositories) {
     kind: "pitfall",
     text: "Regenerate the client after editing the schema",
   });
-  return { connection, repo, task, run, step };
+  const exploration = r.explorations.insert({ title: "Auth", repoIds: [repo.id], unread: true });
+  r.explorationMessages.insert({
+    explorationId: exploration.id,
+    role: "assistant",
+    text: "Split the login flow",
+    actions: [
+      {
+        kind: "create-task",
+        title: "Split login",
+        description: "Move the form out",
+        repoId: repo.id,
+        id: randomUUID(),
+        appliedAt: null,
+      },
+    ],
+  });
+  return { connection, repo, task, run, step, exploration };
 }
 
 function eventTypes(sqlite: Sqlite): string[] {
@@ -430,7 +447,7 @@ describe("backupDatabase", () => {
   });
 });
 
-/** A repo with a task, a memory and a repo chat message. */
+/** A repo with a task, a memory, a repo chat message and an exploration with one message. */
 function repoWithChildren(r: Repositories, path: string, remoteUrl: string | null, tag: string) {
   const repo = r.repos.create({ path, name: `repo-${tag}`, remoteUrl });
   const task = r.tasks.create({
@@ -441,7 +458,9 @@ function repoWithChildren(r: Repositories, path: string, remoteUrl: string | nul
   });
   const memory = r.memories.create({ repoId: repo.id, kind: "pitfall", text: `Memory ${tag}` });
   const chat = r.chatMessages.insert({ repoId: repo.id, taskId: null, role: "user", text: tag });
-  return { repo, task, memory, chat };
+  const exploration = r.explorations.insert({ title: `Explore ${tag}`, repoIds: [repo.id] });
+  r.explorationMessages.insert({ explorationId: exploration.id, role: "user", text: tag });
+  return { repo, task, memory, chat, exploration };
 }
 
 describe("mergeDatabase: union", () => {
@@ -455,7 +474,16 @@ describe("mergeDatabase: union", () => {
     mergeInto(b, a);
     mergeInto(a, b);
 
-    for (const table of ["repos", "tasks", "runs", "steps", "memories", "chat_messages"]) {
+    for (const table of [
+      "repos",
+      "tasks",
+      "runs",
+      "steps",
+      "memories",
+      "chat_messages",
+      "explorations",
+      "exploration_messages",
+    ]) {
       expect(ids(a.sqlite, table), table).toEqual(ids(b.sqlite, table));
     }
     expect(ids(a.sqlite, "repos")).toHaveLength(2);
@@ -608,7 +636,7 @@ describe("mergeDatabase: union", () => {
     });
   });
 
-  it("covers every table but settings and the unmerged ones", () => {
+  it("covers every table but settings and any unmerged ones", () => {
     const fresh = open("fresh");
     const tables = Object.keys(dump(fresh.sqlite)).sort();
     expect([...MERGE_TABLES, ...UNMERGED_TABLES, "settings"].sort()).toEqual(tables);
@@ -698,6 +726,10 @@ describe("mergeDatabase: repos", () => {
         expect(target.r.tasks.get(s.task.id)?.repoId).toBe(local.id);
         expect(ids(target.sqlite, "memories")).toEqual([s.memory.id]);
         expect(target.r.chatMessages.list(local.id, null).map((m) => m.text)).toEqual(["s"]);
+        expect(target.r.explorations.get(s.exploration.id)?.repoIds).toEqual([local.id]);
+        expect(target.r.explorationMessages.list(s.exploration.id).map((m) => m.text)).toEqual([
+          "s",
+        ]);
         expect(result.repoDecisions).toEqual([
           expect.objectContaining({ kind, importedId: s.repo.id, decision: "merge" }),
         ]);
@@ -714,6 +746,10 @@ describe("mergeDatabase: repos", () => {
         expect(result.counts.tasks).toEqual({ imported: 0, skipped: 1 });
         expect(result.counts.memories).toEqual({ imported: 0, skipped: 1 });
         expect(result.counts.chatMessages).toEqual({ imported: 0, skipped: 1 });
+        expect(ids(target.sqlite, "explorations")).toEqual([]);
+        expect(ids(target.sqlite, "exploration_messages")).toEqual([]);
+        expect(result.counts.explorations).toEqual({ imported: 0, skipped: 1 });
+        expect(result.counts.explorationMessages).toEqual({ imported: 0, skipped: 1 });
         expect(result.repoDecisions).toEqual([expect.objectContaining({ kind, decision: "skip" })]);
       });
     });
@@ -731,6 +767,87 @@ describe("mergeDatabase: repos", () => {
     const result = mergeInto(target, source);
     expect(result.repoDecisions).toEqual([]);
     expect(target.r.tasks.get(s.task.id)?.repoId).toBe(local.id);
+  });
+
+  it("maps an exploration's repos and its actions onto local repos, keeping unread", () => {
+    const source = open("source");
+    const a = source.r.repos.create({
+      path: "/code/app",
+      name: "app",
+      remoteUrl: "https://github.com/acme/app",
+    });
+    const b = source.r.repos.create({ path: "/code/lib", name: "lib" });
+    const exploration = source.r.explorations.insert({
+      title: "Across",
+      repoIds: [a.id, b.id],
+      unread: true,
+    });
+    const actionId = randomUUID();
+    const message = source.r.explorationMessages.insert({
+      explorationId: exploration.id,
+      role: "assistant",
+      text: "Do both",
+      actions: [
+        {
+          kind: "create-task",
+          title: "Share auth",
+          description: "Move auth into lib",
+          repoId: a.id,
+          referenceRepoIds: [b.id, "gone"],
+          id: actionId,
+          appliedAt: null,
+        },
+      ],
+    });
+    const target = open("target");
+    const local = target.r.repos.create({
+      path: "/code/app",
+      name: "app",
+      remoteUrl: "git@github.com:acme/app.git",
+    });
+
+    const result = mergeInto(target, source);
+    expect(target.r.explorations.get(exploration.id)).toMatchObject({
+      repoIds: [local.id, b.id],
+      unread: true,
+    });
+    expect(target.r.explorationMessages.list(exploration.id)).toEqual([
+      expect.objectContaining({
+        id: message.id,
+        actions: [
+          {
+            kind: "create-task",
+            title: "Share auth",
+            description: "Move auth into lib",
+            repoId: local.id,
+            referenceRepoIds: [b.id],
+            id: actionId,
+            appliedAt: null,
+          },
+        ],
+      }),
+    ]);
+    expect(result.counts.explorations).toEqual({ imported: 1, skipped: 0 });
+    expect(result.counts.explorationMessages).toEqual({ imported: 1, skipped: 0 });
+  });
+
+  it("adds new messages to an exploration imported earlier", async () => {
+    const a = open("a");
+    const { exploration } = await seed(a.r);
+    const b = open("b");
+    const first = mergeInto(b, a);
+    a.r.explorationMessages.insert({ explorationId: exploration.id, role: "user", text: "More" });
+
+    const second = mergeInto(b, a);
+    expect(second.counts.explorations).toEqual({ imported: 0, skipped: 1 });
+    expect(second.counts.explorationMessages).toEqual({
+      imported: 1,
+      skipped: first.counts.explorationMessages.imported,
+    });
+    expect(b.r.explorationMessages.list(exploration.id).map((m) => m.text)).toEqual([
+      "Split the login flow",
+      "More",
+    ]);
   });
 
   it("skips a memory the matched repo already has", () => {
