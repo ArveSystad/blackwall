@@ -11,7 +11,7 @@ import {
   type StageHandlers,
 } from "./engine.js";
 import { SECURE_PLAYBOOK_DIR, SECURE_PLAYBOOK_ENTRY } from "./playbook.js";
-import type { WorkspaceSync } from "./workspace.js";
+import { createInRepoClaims, createWorkspacePreparer, type WorkspaceSync } from "./workspace.js";
 import {
   closeEngineTest,
   openEngineTest,
@@ -661,7 +661,7 @@ describe("pipeline engine", () => {
       await settle(h.engine);
     });
 
-    it("refuses run now for non-queued or non-PR tasks", async () => {
+    it("refuses run now for non-queued or free-text tasks", async () => {
       const { gates, stages } = gated();
       const h = harness(() => ({}), { stages });
       const running = onPr();
@@ -682,6 +682,104 @@ describe("pipeline engine", () => {
       const queued = onPr({ parallel: true });
       expect(h.engine.runInParallel(queued.id)).toEqual(task(queued.id));
       expect(task(queued.id).status).toBe("queued");
+    });
+  });
+
+  describe("tasks on one issue", () => {
+    function gated() {
+      const gates = new Map<string, () => void>();
+      const stages: StageHandlers = {
+        ...createDefaultStages(),
+        inform: (ctx) =>
+          new Promise<void>((resolve) => {
+            gates.set(ctx.task.id, resolve);
+          }),
+        "plan-review": async () => ({ openQuestions: 0, satisfied: true }),
+      };
+      return { gates, stages };
+    }
+    const jira = { kind: "jira-issue" as const, key: "ABC-1", connectionId: null };
+    const issue = {
+      kind: "github-issue" as const,
+      url: "https://github.com/acme/app/issues/7",
+      owner: "acme",
+      repo: "app",
+      number: 7,
+      connectionId: null,
+    };
+
+    for (const [name, origin, sameIssue] of [
+      ["Jira", jira, { ...jira, connectionId: "other" }],
+      ["GitHub", issue, { ...issue, owner: "ACME", repo: "App" }],
+    ] as const) {
+      it(`a running ${name} issue task holds back a new task on the same issue`, async () => {
+        const { gates, stages } = gated();
+        const h = harness(() => ({}), { stages });
+        const first = seedTask({ origin });
+        const waits = seedTask({ origin: sameIssue });
+        expect(task(waits.id).branch).toBeNull();
+        for (const t of [first, waits]) h.engine.enqueue(t.id);
+
+        await vi.waitFor(() => expect(gates.has(first.id)).toBe(true));
+        expect(h.engine.queuedTaskIds()).toEqual([waits.id]);
+        gates.get(first.id)!();
+        await vi.waitFor(() => expect(gates.has(waits.id)).toBe(true));
+        gates.get(waits.id)!();
+        await settle(h.engine);
+      });
+    }
+
+    it("starts a parallel task at once on its own suffixed branch", async () => {
+      const { gates, stages } = gated();
+      const checkedOut = new Map<string, string>();
+      const prepare = createWorkspacePreparer({
+        git: {
+          createWorktree: async (input) => {
+            checkedOut.set(input.worktreePath, input.branch);
+            return { path: input.worktreePath, branch: input.branch, baseSha: "abc" };
+          },
+          switchBranch: vi.fn(),
+          branchCheckedOutElsewhere: async (_repo, branch, path) =>
+            [...checkedOut].some(([p, b]) => b === branch && p !== path),
+        },
+        repos: r.repos,
+        tasks: r.tasks,
+        claims: createInRepoClaims(),
+        branchFor: async () => "feature/abc-1-fix",
+      });
+      const h = harness(() => ({}), {
+        stages,
+        prepareWorkspace: async (t) => ({ ...(await prepare(t)), worktreePath: dir }),
+      });
+      const first = seedTask({ origin: jira });
+      const parallel = seedTask({ origin: jira, parallel: true });
+      for (const t of [first, parallel]) h.engine.enqueue(t.id);
+
+      await vi.waitFor(() =>
+        expect([...gates.keys()].sort()).toEqual([first.id, parallel.id].sort()),
+      );
+      expect(task(first.id).branch).toBe("feature/abc-1-fix");
+      expect(task(parallel.id)).toMatchObject({
+        branch: `feature/abc-1-fix--${parallel.id.slice(0, 8)}`,
+        localBranch: null,
+      });
+      for (const t of [first, parallel]) gates.get(t.id)!();
+      await settle(h.engine);
+    });
+
+    it("runs a waiting issue task now", async () => {
+      const { gates, stages } = gated();
+      const h = harness(() => ({}), { stages });
+      const first = seedTask({ origin: issue });
+      const waits = seedTask({ origin: issue });
+      for (const t of [first, waits]) h.engine.enqueue(t.id);
+      await vi.waitFor(() => expect(gates.has(first.id)).toBe(true));
+      expect(task(waits.id).status).toBe("queued");
+
+      expect(h.engine.runInParallel(waits.id).parallel).toBe(true);
+      await vi.waitFor(() => expect(gates.has(waits.id)).toBe(true));
+      for (const t of [first, waits]) gates.get(t.id)!();
+      await settle(h.engine);
     });
   });
 

@@ -1684,16 +1684,16 @@ function checkInRepo(
   }
 }
 
-/** Only PR tasks choose to run alongside another task on the same pull request. */
+/** Only PR and issue tasks choose to run alongside another task on the same pull request or issue. */
 function checkParallel(
   value: { origin: TaskOrigin; parallel?: boolean | undefined },
   ctx: z.RefinementCtx,
 ): void {
-  if (value.parallel && value.origin.kind !== "github-pr") {
+  if (value.parallel && value.origin.kind === "free-text") {
     ctx.addIssue({
       code: "custom",
       path: ["parallel"],
-      message: "Only PR tasks can run alongside another task",
+      message: "Only PR and issue tasks can run alongside another task",
     });
   }
 }
@@ -1713,7 +1713,7 @@ export const taskSchema = z
      * repo's path) instead of a separate worktree. Never set for PR tasks.
      */
     inRepo: z.boolean(),
-    /** Runs even while another task on the same branch or pull request runs; chosen when the task is started. */
+    /** Runs even while another task on the same branch, pull request or issue runs; chosen when the task is started. */
     parallel: z.boolean(),
     /**
      * Set when archiving removed (or partly removed) the task's worktree. Its
@@ -1877,7 +1877,7 @@ export const newTaskInputSchema = z
     startComment: issueCommentInputSchema.optional(),
     /** GitHub issue tasks only: assign the issue to the token's user when the task is created. */
     assignToMe: z.boolean().optional(),
-    /** PR tasks only: run even while another task on the same PR runs; omitted waits. */
+    /** PR and issue tasks only: run even while another task on the same PR or issue runs; omitted waits. */
     parallel: z.boolean().optional(),
   })
   .superRefine((value, ctx) => {
@@ -1994,8 +1994,9 @@ export const newBacklogItemInputSchema = z
      */
     stackSiblings: z.boolean().optional(),
     /**
-     * Not stored, PR items only: as for tasks, run even while another task on
-     * the same PR runs; applied only when the item starts at once (`start`).
+     * Not stored, PR and issue items only: as for tasks, run even while another
+     * task on the same PR or issue runs; applied only when the item starts at
+     * once (`start`).
      */
     parallel: z.boolean().optional(),
   })

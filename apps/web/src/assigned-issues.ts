@@ -97,9 +97,9 @@ export function jiraIssueOrigin(
 }
 
 /** Same Jira key, on the same connection or one left to the only Jira site. */
-function sameJiraIssue(
+export function sameJiraIssue(
   origin: TaskOrigin,
-  issue: Pick<RepoJiraIssue, "key" | "connectionId">,
+  issue: { key: string; connectionId: string | null },
 ): boolean {
   return (
     origin.kind === "jira-issue" &&

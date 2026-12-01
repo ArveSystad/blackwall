@@ -407,16 +407,31 @@ function pullRequestKey(url: string): string | undefined {
   return `${host}/${match[1]}/${repo}/${Number(match[3])}`.toLowerCase();
 }
 
-/** What the scheduler needs of a task: tasks on one pull request share a lane. */
+/**
+ * The lane of tasks on one pull request or issue, or `null` for free-text
+ * tasks. A Jira lane ignores the connection, so one key on two sites shares it.
+ */
+function originLane(task: Task): string | null {
+  const origin = task.origin;
+  switch (origin.kind) {
+    case "github-pr":
+      return pullRequestKey(origin.url) ?? origin.url;
+    case "github-issue":
+      return `issue:${origin.owner.toLowerCase()}/${origin.repo.toLowerCase()}#${origin.number}`;
+    case "jira-issue":
+      return `jira:${origin.key}`;
+    case "free-text":
+      return null;
+  }
+}
+
+/** What the scheduler needs of a task: tasks on one pull request or issue share a lane. */
 function schedulable(task: Task): SchedulableTask {
   return {
     id: task.id,
     repoId: task.repoId,
     branch: task.branch,
-    lane:
-      task.origin.kind === "github-pr"
-        ? (pullRequestKey(task.origin.url) ?? task.origin.url)
-        : null,
+    lane: originLane(task),
     parallel: task.parallel,
   };
 }
@@ -2261,16 +2276,16 @@ export function createPipelineEngine({
     stop,
 
     /**
-     * Run now: lets a queued pull request task start alongside the task it
-     * waits behind on the same pull request, as choosing Run now at creation
+     * Run now: lets a queued pull request or issue task start alongside the
+     * task it waits behind on the same pull request or issue, as choosing Run now at creation
      * does. It still waits for a free slot in its repo. A task not in the
      * queue yet (say, its gate answer still pending) picks the flag up when
      * it is enqueued. Calling it again returns the task unchanged.
      */
     runInParallel(taskId: string): Task {
       const task = getTask(taskId);
-      if (task.origin.kind !== "github-pr") {
-        throw new TaskStateError(`Task ${taskId} does not work on a pull request`);
+      if (task.origin.kind === "free-text") {
+        throw new TaskStateError(`Task ${taskId} does not work on a pull request or issue`);
       }
       if (task.status !== "queued") {
         throw new TaskStateError(`Task ${taskId} is ${task.status}, not queued`);

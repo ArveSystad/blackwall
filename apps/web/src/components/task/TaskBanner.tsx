@@ -13,7 +13,7 @@ import { Button } from "../ui/button";
 import { ErrorText } from "../ui/field";
 import { Kbd } from "../ui/kbd";
 import { useArchive } from "../use-archive-launches";
-import { waitingFor } from "../use-same-branch-choice";
+import { originSubject, waitingFor } from "../use-same-branch-choice";
 import {
   answerGate,
   approvePlan,
@@ -162,7 +162,8 @@ function WaitingBanner({ task, onTab }: { task: Task; onTab: (tab: TaskTab) => v
 }
 
 /**
- * A queued PR task waiting behind running tasks on the same pull request:
+ * A queued PR or issue task waiting behind running tasks on the same pull
+ * request or issue:
  * names and links them, with Run now to start it alongside. Just `error`
  * (or nothing) when it waits on nothing there.
  */
@@ -187,7 +188,7 @@ function QueuedBanner({
         <PausedIcon size="lg" className="text-muted-foreground" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="font-semibold text-foreground-strong">
-            Waiting for another task on this pull request
+            Waiting for another task on this {originSubject(task.origin)}
           </span>
           <span className="text-[12.5px]">
             Queued behind{" "}
@@ -223,7 +224,7 @@ function QueuedBanner({
  * Needs-you banner (a gate, or failed CI on a done task with Fix CI), or the
  * interrupted / failed card with Resume (and Archive once it delivered), or
  * the waiting card of a task split into subtasks, or the queued card of a PR
- * task waiting behind another on its pull request, with Run now. Nothing for
+ * or issue task waiting behind another, with Run now. Nothing for
  * other states.
  */
 export function TaskBanner({

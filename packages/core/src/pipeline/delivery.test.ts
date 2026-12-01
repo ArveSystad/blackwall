@@ -880,6 +880,39 @@ describe("GitHub issue tasks", () => {
     expect(subjects(originPath, issue.branch)).toEqual(["unrelated work", "initial"]);
   });
 
+  it("pushes and opens a PR from a suffixed branch beside a sibling's issue branch", async () => {
+    const sibling = join(root, "sibling");
+    run(root, "clone", "--quiet", originPath, sibling);
+    run(sibling, "config", "user.name", "Sibling");
+    run(sibling, "config", "user.email", "sibling@example.com");
+    run(sibling, "switch", "--quiet", "-c", issue.branch);
+    commit(sibling, "theirs.txt", "theirs\n", "sibling work");
+    run(sibling, "push", "--quiet", "origin", issue.branch);
+
+    const own = `${issue.branch}--t1`;
+    const { task, run: runRow } = await seed(
+      { ...issue, branch: own },
+      { remoteUrl: "https://github.com/acme/app.git" },
+    );
+    const push = vi.fn(git.push);
+    const ports = fakePorts();
+    const d = createDeliverer({ git: { ...git, push }, repositories: r, ports });
+
+    const plan = await d.plan(task, []);
+    expect(plan.actions).toContainEqual(
+      expect.objectContaining({ kind: "open-pr", head: own, base: "main" }),
+    );
+
+    await deliver(d, task, runRow, { actions: ["push-branch", "open-pr"] });
+    expect(push.mock.calls[0]![3]).toEqual({});
+    expect(run(originPath, "rev-parse", own)).toBe(run(task.worktreePath!, "rev-parse", "HEAD"));
+    expect(subjects(originPath, issue.branch)).toEqual(["sibling work", "initial"]);
+    expect(ports.openPullRequest).toHaveBeenCalledWith(
+      task,
+      expect.objectContaining({ head: own }),
+    );
+  });
+
   it("explains a git authentication failure", async () => {
     const { task, run: runRow } = await seed(issue);
     const push = vi.fn(async () => {

@@ -1550,6 +1550,56 @@ describe("removeWorktree", () => {
   });
 });
 
+describe("branchCheckedOutElsewhere", () => {
+  beforeEach(() => {
+    // The repo folder holds no branch, so only the task worktrees count.
+    git(repo, "checkout", "--quiet", "--detach");
+  });
+
+  async function worktree(id: string, branch: string): Promise<string> {
+    const path = worktreePathFor(repo, id);
+    await service.createWorktree({
+      repoPath: repo,
+      worktreePath: path,
+      branch,
+      checkout: { kind: "new" },
+    });
+    return path;
+  }
+
+  it("is true while another worktree holds the branch, and false for its own path", async () => {
+    const path = await worktree("t1", "feature/x");
+    const other = worktreePathFor(repo, "t2");
+    expect(await service.branchCheckedOutElsewhere(repo, "feature/x", other)).toBe(true);
+    expect(await service.branchCheckedOutElsewhere(repo, "feature/x", path)).toBe(false);
+    expect(await service.branchCheckedOutElsewhere(repo, "feature/y", other)).toBe(false);
+  });
+
+  it("is false once the worktree is removed", async () => {
+    const path = await worktree("t1", "feature/x");
+    await service.removeWorktree({ repoPath: repo, worktreePath: path });
+    expect(
+      await service.branchCheckedOutElsewhere(repo, "feature/x", worktreePathFor(repo, "t2")),
+    ).toBe(false);
+  });
+
+  it("ignores a worktree whose folder was deleted without removing it", async () => {
+    const path = await worktree("t1", "feature/x");
+    rmSync(path, { recursive: true, force: true });
+    expect(git(repo, "worktree", "list", "--porcelain")).toContain("prunable");
+    expect(
+      await service.branchCheckedOutElsewhere(repo, "feature/x", worktreePathFor(repo, "t2")),
+    ).toBe(false);
+  });
+
+  it("counts the repo folder itself", async () => {
+    git(repo, "checkout", "--quiet", "main");
+    expect(await service.branchCheckedOutElsewhere(repo, "main", worktreePathFor(repo, "t1"))).toBe(
+      true,
+    );
+  });
+});
+
 describe("hidden refs and createBranchAt", () => {
   const ref = "refs/blackwall/archived/t1";
 

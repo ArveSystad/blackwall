@@ -4,7 +4,7 @@ import {
   branchForTask,
   localBranchOf,
   prBranchName,
-  prLocalBranch,
+  taskLocalBranch,
   slugify,
   worktreePathFor,
 } from "./branches.js";
@@ -79,9 +79,9 @@ describe("worktreePathFor", () => {
   });
 });
 
-describe("prLocalBranch", () => {
+describe("taskLocalBranch", () => {
   it("suffixes the PR head branch with the task id's first eight characters", () => {
-    expect(prLocalBranch("feature/abc-123-login", "0b135404-eeb0-4c23-b821-c9262eef27d1")).toBe(
+    expect(taskLocalBranch("feature/abc-123-login", "0b135404-eeb0-4c23-b821-c9262eef27d1")).toBe(
       "feature/abc-123-login--0b135404",
     );
   });

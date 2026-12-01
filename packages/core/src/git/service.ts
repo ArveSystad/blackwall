@@ -652,15 +652,28 @@ export function createGitService({
     }
   }
 
+  /** The repo's registered worktrees: path, branch (`null` when detached) and whether git would prune it. */
+  async function listWorktrees(
+    repoPath: string,
+  ): Promise<{ path: string; branch: string | null; prunable: boolean }[]> {
+    const list = await runGit(repoPath, ["worktree", "list", "--porcelain"]);
+    const worktrees: { path: string; branch: string | null; prunable: boolean }[] = [];
+    for (const entry of list.split(/\n\n+/)) {
+      const path = /^worktree (.+)$/m.exec(entry)?.[1];
+      if (!path) continue;
+      worktrees.push({
+        path,
+        branch: /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1] ?? null,
+        prunable: /^prunable\b/m.test(entry),
+      });
+    }
+    return worktrees;
+  }
+
   /** Branch checked out in the worktree at `path`, or `undefined` when no worktree is there. */
   async function worktreeAt(repoPath: string, path: string): Promise<string | null | undefined> {
-    const list = await runGit(repoPath, ["worktree", "list", "--porcelain"]);
-    for (const entry of list.split(/\n\n+/)) {
-      const wt = /^worktree (.+)$/m.exec(entry)?.[1];
-      if (!wt || !samePath(wt, path)) continue;
-      return /^branch refs\/heads\/(.+)$/m.exec(entry)?.[1] ?? null;
-    }
-    return undefined;
+    const found = (await listWorktrees(repoPath)).find((wt) => samePath(wt.path, path));
+    return found === undefined ? undefined : found.branch;
   }
 
   return {
@@ -671,6 +684,21 @@ export function createGitService({
     headSha,
 
     currentBranch,
+
+    /**
+     * Whether `branch` is checked out in a worktree of the repo other than
+     * `worktreePath`: another task's worktree, the repo folder itself or one
+     * made by hand. Registrations whose folder is gone (prunable) don't count.
+     */
+    async branchCheckedOutElsewhere(
+      repoPath: string,
+      branch: string,
+      worktreePath: string,
+    ): Promise<boolean> {
+      return (await listWorktrees(repoPath)).some(
+        (wt) => !wt.prunable && wt.branch === branch && !samePath(wt.path, worktreePath),
+      );
+    },
 
     /**
      * Creates the task's worktree on its branch. Idempotent: an existing

@@ -6,7 +6,7 @@ import {
   archivedRefFor,
   branchForTask,
   localBranchOf,
-  prLocalBranch,
+  taskLocalBranch,
   worktreePathFor,
 } from "../git/branches.js";
 import { errorMessage } from "../git/errors.js";
@@ -95,9 +95,12 @@ export function inRepoHolder({
 }
 
 export interface WorkspacePreparerOptions {
-  git: Pick<GitService, "createWorktree" | "switchBranch">;
+  git: Pick<GitService, "branchCheckedOutElsewhere" | "createWorktree" | "switchBranch">;
   repos: Pick<Repositories["repos"], "get">;
-  /** Finds the in-repo task that already holds a repo's folder. */
+  /**
+   * Finds the in-repo task that already holds a repo's folder, and another
+   * task already using an issue's usual branch.
+   */
   tasks: Pick<Repositories["tasks"], "list">;
   claims: InRepoClaims;
   /**
@@ -121,6 +124,12 @@ export interface WorkspacePreparerOptions {
  * when the task has none yet. PR tasks also record and fetch the PR's base
  * branch from `baseBranchFor`. Idempotent, so a
  * resumed task finds its worktree where it left it.
+ *
+ * Several tasks may work on one issue: when the issue's usual branch is
+ * checked out elsewhere, or another task of the repo already has it, a new
+ * issue task gets its own `<usual>--<id8>` branch (see {@link taskLocalBranch})
+ * and pushes and opens its pull request from it. The choice is made once,
+ * under the repo's lock, and saved with the task.
  *
  * An in-repo task gets no worktree: its branch is checked out in the repo's
  * own folder, which becomes its `worktreePath`. Only one in-repo task per repo
@@ -169,6 +178,27 @@ export function createWorkspacePreparer({
     }
     const worktreePath = task.worktreePath ?? worktreePathFor(repo.path, task.id);
     const isPr = task.origin.kind === "github-pr";
+    if (!isPr && task.branch === null && task.origin.kind !== "free-text") {
+      const usual = branch;
+      return claims.withRepoLock(repo.id, async () => {
+        const taken =
+          (await git.branchCheckedOutElsewhere(repo.path, usual, worktreePath)) ||
+          tasks
+            .list()
+            .some(
+              (other) =>
+                other.id !== task.id && other.repoId === task.repoId && other.branch === usual,
+            );
+        const own = taken ? taskLocalBranch(usual, task.id) : usual;
+        await git.createWorktree({
+          repoPath: repo.path,
+          worktreePath,
+          branch: own,
+          checkout: { kind: "new", base: repo.defaultBranch },
+        });
+        return { branch: own, worktreePath, baseBranch: null };
+      });
+    }
     if (!isPr) {
       await git.createWorktree({
         repoPath: repo.path,
@@ -180,7 +210,7 @@ export function createWorkspacePreparer({
     }
     const baseBranch = task.baseBranch ?? (await baseBranchFor?.(task));
     // Its own local branch, so several tasks can each check out the same PR.
-    const localBranch = task.localBranch ?? prLocalBranch(branch, task.id);
+    const localBranch = task.localBranch ?? taskLocalBranch(branch, task.id);
     await git.createWorktree({
       repoPath: repo.path,
       worktreePath,

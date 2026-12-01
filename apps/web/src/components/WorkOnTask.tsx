@@ -15,8 +15,8 @@ import { useStackChoice } from "./use-stack-choice";
 /**
  * Adds the item with defaults to its repo's backlog; the server starts it at
  * once when that backlog runs. The row then links to what was created. A PR
- * of a stack first asks whether to review the whole stack, and a PR another
- * task is working on whether to run now or wait for it.
+ * of a stack first asks whether to review the whole stack, and a PR or issue
+ * another task is working on whether to run now or wait for it.
  */
 export function WorkOnTask({
   origin,

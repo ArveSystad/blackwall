@@ -38,7 +38,7 @@ function preparer(
     baseSha: "abc",
   }));
   const prepare = createWorkspacePreparer({
-    git: { createWorktree, switchBranch: vi.fn() },
+    git: { createWorktree, switchBranch: vi.fn(), branchCheckedOutElsewhere: async () => false },
     repos: { get: (id) => (id === forRepo.id ? forRepo : undefined) },
     tasks: { list: () => [] },
     claims: createInRepoClaims(),
@@ -212,7 +212,7 @@ describe("createWorkspacePreparer", () => {
     }));
     const branchFor = vi.fn(async () => "feature/abc-1-export");
     const prepare = createWorkspacePreparer({
-      git: { createWorktree, switchBranch: vi.fn() },
+      git: { createWorktree, switchBranch: vi.fn(), branchCheckedOutElsewhere: async () => false },
       repos: { get: () => repo },
       tasks: { list: () => [] },
       claims: createInRepoClaims(),
@@ -238,7 +238,7 @@ describe("createWorkspacePreparer", () => {
     }));
     const branchFor = vi.fn(async () => "fix/7-export-drops-a-row");
     const prepare = createWorkspacePreparer({
-      git: { createWorktree, switchBranch: vi.fn() },
+      git: { createWorktree, switchBranch: vi.fn(), branchCheckedOutElsewhere: async () => false },
       repos: { get: () => repo },
       tasks: { list: () => [] },
       claims: createInRepoClaims(),
@@ -260,6 +260,107 @@ describe("createWorkspacePreparer", () => {
         checkout: { kind: "new", base: "main" },
       }),
     );
+  });
+
+  describe("several tasks on one issue", () => {
+    const jira = { kind: "jira-issue" as const, key: "ABC-1", connectionId: null };
+
+    function shared({
+      listed = [],
+      elsewhere = async () => false,
+    }: {
+      listed?: Task[];
+      elsewhere?: GitService["branchCheckedOutElsewhere"];
+    } = {}) {
+      const createWorktree = vi.fn(async (input: CreateWorktreeInput) => ({
+        path: input.worktreePath,
+        branch: input.branch,
+        baseSha: "abc",
+      }));
+      const branchCheckedOutElsewhere = vi.fn(elsewhere);
+      const prepare = createWorkspacePreparer({
+        git: { createWorktree, switchBranch: vi.fn(), branchCheckedOutElsewhere },
+        repos: { get: () => repo },
+        tasks: { list: () => listed },
+        claims: createInRepoClaims(),
+        branchFor: async () => "feature/X",
+      });
+      return { prepare, createWorktree, branchCheckedOutElsewhere, listed };
+    }
+
+    it("suffixes the branch when the usual one is checked out in another worktree", async () => {
+      const { prepare, createWorktree, branchCheckedOutElsewhere } = shared({
+        elsewhere: async (_repo, branch) => branch === "feature/X",
+      });
+      const ws = await prepare(task({ id: "aaaaaaaa-1", origin: jira }));
+      expect(ws).toEqual({
+        branch: "feature/X--aaaaaaaa",
+        worktreePath: worktreePathFor("/code/app", "aaaaaaaa-1"),
+        baseBranch: null,
+      });
+      expect(ws.localBranch).toBeUndefined();
+      expect(branchCheckedOutElsewhere).toHaveBeenCalledWith(
+        "/code/app",
+        "feature/X",
+        worktreePathFor("/code/app", "aaaaaaaa-1"),
+      );
+      expect(createWorktree).toHaveBeenCalledWith(
+        expect.objectContaining({
+          branch: "feature/X--aaaaaaaa",
+          checkout: { kind: "new", base: "main" },
+        }),
+      );
+    });
+
+    it("keeps the usual branch when it is free", async () => {
+      const { prepare } = shared();
+      expect((await prepare(task({ id: "aaaaaaaa-1", origin: jira }))).branch).toBe("feature/X");
+    });
+
+    it("suffixes the branch when another task of the repo has it, even without a worktree", async () => {
+      const { prepare } = shared({
+        listed: [task({ id: "older", origin: jira, branch: "feature/X", worktreePath: null })],
+      });
+      expect((await prepare(task({ id: "aaaaaaaa-1", origin: jira }))).branch).toBe(
+        "feature/X--aaaaaaaa",
+      );
+    });
+
+    it("ignores a task of another repo with the same branch", async () => {
+      const { prepare } = shared({
+        listed: [task({ id: "older", repoId: "r2", origin: jira, branch: "feature/X" })],
+      });
+      expect((await prepare(task({ id: "aaaaaaaa-1", origin: jira }))).branch).toBe("feature/X");
+    });
+
+    it("never suffixes a task that already has its branch", async () => {
+      const { prepare, branchCheckedOutElsewhere } = shared({
+        listed: [task({ id: "older", origin: jira, branch: "feature/X" })],
+        elsewhere: async () => true,
+      });
+      const ws = await prepare(task({ id: "aaaaaaaa-1", origin: jira, branch: "feature/X" }));
+      expect(ws.branch).toBe("feature/X");
+      expect(branchCheckedOutElsewhere).not.toHaveBeenCalled();
+    });
+
+    it("gives two parallel prepares on one issue different branches", async () => {
+      // Worktrees as git would list them: created inside the repo lock.
+      const checkedOut = new Map<string, string>();
+      const { prepare, createWorktree } = shared({
+        elsewhere: async (_repo, branch, path) =>
+          [...checkedOut].some(([p, b]) => b === branch && p !== path),
+      });
+      createWorktree.mockImplementation(async (input) => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        checkedOut.set(input.worktreePath, input.branch);
+        return { path: input.worktreePath, branch: input.branch, baseSha: "abc" };
+      });
+      const [a, b] = await Promise.all([
+        prepare(task({ id: "aaaaaaaa-1", origin: jira })),
+        prepare(task({ id: "bbbbbbbb-2", origin: jira })),
+      ]);
+      expect([a.branch, b.branch]).toEqual(["feature/X", "feature/X--bbbbbbbb"]);
+    });
   });
 });
 
@@ -408,6 +509,23 @@ describe("createWorkspaceRemover", () => {
     });
   });
 
+  it("deletes an issue task's suffixed branch and leaves the usual one", async () => {
+    const { remove, removeWorktree } = remover();
+    await remove(
+      task({
+        origin: { kind: "jira-issue", key: "ABC-1", connectionId: null },
+        branch: "feature/X--t1",
+        worktreePath: "/wt",
+      }),
+    );
+    expect(removeWorktree).toHaveBeenCalledWith({
+      repoPath: "/code/app",
+      worktreePath: "/wt",
+      deleteBranch: "feature/X--t1",
+      mainBranch: "main",
+    });
+  });
+
   it("keeps the branch when asked to", async () => {
     const { remove, removeWorktree } = remover();
     await remove(task({ origin: { kind: "free-text" }, branch: "agent/t1", worktreePath: "/wt" }), {
@@ -444,7 +562,7 @@ describe("in-repo tasks", () => {
     const removeWorktree = vi.fn<GitService["removeWorktree"]>(async () => undefined);
     const repos = { get: (id: string) => (id === repo.id ? repo : undefined) };
     const prepare = createWorkspacePreparer({
-      git: { createWorktree, switchBranch },
+      git: { createWorktree, switchBranch, branchCheckedOutElsewhere: async () => false },
       repos,
       tasks: { list: () => tasks },
       claims,

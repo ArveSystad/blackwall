@@ -91,7 +91,7 @@ export interface BacklogPromotion {
 export function promoteBacklogItem(
   item: BacklogItem,
   { pipeline, newTask, backlogItems, broadcast }: BacklogPromotion,
-  /** `parallel`: PR items only, run even while another task on the PR runs; default waits. */
+  /** `parallel`: PR and issue items only, run even while another task on the PR or issue runs; default waits. */
   { parallel = false }: { parallel?: boolean } = {},
 ): Task {
   const current = backlogItems.get(item.id);

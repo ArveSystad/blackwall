@@ -84,12 +84,14 @@ export function prBranchName({
 }
 
 /**
- * A PR task's own local branch, `<head>--<first eight of the task id>`: git
- * checks a branch out in one worktree only, so each task on a pull request
- * gets its own branch tracking the PR head on origin. Only a suffix is added,
- * so it never clashes with a `<head>/…` ref, and it is stable for the task.
+ * A task's own branch, `<branch>--<first eight of the task id>`: git checks a
+ * branch out in one worktree only, so tasks sharing a branch each get their
+ * own. For a PR task it is the local branch tracking the PR head on origin;
+ * for an issue task whose usual branch another task already uses it is the
+ * task's branch itself, pushed under the same name. Only a suffix is added,
+ * so it never clashes with a `<branch>/…` ref, and it is stable for the task.
  */
-export function prLocalBranch(headBranch: string, taskId: string): string {
+export function taskLocalBranch(headBranch: string, taskId: string): string {
   return `${headBranch}--${taskId.slice(0, 8)}`;
 }
 
