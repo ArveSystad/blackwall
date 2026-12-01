@@ -30,6 +30,7 @@ import {
   InvalidDataArchiveError,
   MANIFEST_FILENAME,
   MERGE_TABLES,
+  UNMERGED_TABLES,
   TRANSCRIPT_EVENT_TYPES,
   backupDatabase,
   createExportArchive,
@@ -607,10 +608,10 @@ describe("mergeDatabase: union", () => {
     });
   });
 
-  it("covers every table but settings", () => {
+  it("covers every table but settings and the unmerged ones", () => {
     const fresh = open("fresh");
     const tables = Object.keys(dump(fresh.sqlite)).sort();
-    expect([...MERGE_TABLES, "settings"].sort()).toEqual(tables);
+    expect([...MERGE_TABLES, ...UNMERGED_TABLES, "settings"].sort()).toEqual(tables);
   });
 });
 

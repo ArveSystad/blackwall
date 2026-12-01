@@ -14,6 +14,31 @@ describe("routeViewKey", () => {
 });
 
 describe("routeTransitionTypes", () => {
+  const toDiscover = { fromDiscover: false, toDiscover: true };
+  const toWork = { fromDiscover: true, toDiscover: false };
+  const inDiscover = { fromDiscover: true, toDiscover: true };
+
+  it("wipes when switching between Work and Discover", () => {
+    expect(routeTransitionTypes("/tasks/a", "/tasks/a", false, toDiscover)).toEqual(["bw-route"]);
+    expect(routeTransitionTypes("/", "/", false, toWork)).toEqual(["bw-route"]);
+  });
+
+  it("does not wipe a mode switch under reduced motion or on first load", () => {
+    expect(routeTransitionTypes("/", "/", true, toDiscover)).toBe(false);
+    expect(routeTransitionTypes(undefined, "/", false, toDiscover)).toBe(false);
+  });
+
+  it("does not wipe within Discover, even when the Work path underneath changes", () => {
+    expect(routeTransitionTypes("/tasks/a", "/tasks/a", false, inDiscover)).toBe(false);
+    expect(routeTransitionTypes("/tasks/a", "/", false, inDiscover)).toBe(false);
+    expect(routeTransitionTypes("/", "/stats", false, inDiscover)).toBe(false);
+  });
+
+  it("keeps Work's own rules without Discover", () => {
+    expect(routeTransitionTypes("/", "/stats", false, {})).toEqual(["bw-route"]);
+    expect(routeTransitionTypes("/", "/tasks/a", false, {})).toBe(false);
+  });
+
   it("wipes between top-level views", () => {
     expect(ROUTE_TRANSITION_TYPE).toBe("bw-route");
     expect(routeTransitionTypes("/", "/stats", false)).toEqual(["bw-route"]);

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   CHAT_CLEAR_COMMAND,
+  DEFAULT_EXPLORATION_TITLE,
+  MAX_TITLE_CHARS,
   chatReplyJsonSchema,
   chatReplySchema,
   cliEnvFor,
@@ -20,11 +22,14 @@ import { permissionsFor } from "../agents/permissions.js";
 import {
   chatStatePrompt,
   chatSystemPrompt,
+  exploreStatePrompt,
+  exploreSystemPrompt,
   type ChatFocus,
   type ChatStateQuestion,
   type ChatStateRepo,
 } from "../agents/prompts.js";
-import type { Repositories } from "../db/repositories.js";
+import type { ExplorationRow, Repositories } from "../db/repositories.js";
+import { ExplorationNotFoundError } from "../explorations/errors.js";
 import { localBranchOf } from "../git/branches.js";
 import { TaskNotFoundError, TaskStateError } from "../pipeline/engine.js";
 import { referenceReposFrom, referenceReposOf, RepoNotFoundError } from "../repos/service.js";
@@ -52,6 +57,37 @@ export class ChatMessageNotFoundError extends Error {
   }
 }
 
+/**
+ * Which conversation: a repo's own chat, a task's, or a Discover exploration's.
+ * Repo vs task is decided by the scope, never by whether the task still exists.
+ */
+export type ChatScope =
+  | { kind: "repo"; repoId: string }
+  | { kind: "task"; repoId: string; taskId: string }
+  | { kind: "exploration"; explorationId: string };
+
+/** The repo's chat scope, or that task's when `taskId` is given. */
+export function repoChatScope(repoId: string, taskId?: string): ChatScope {
+  return taskId === undefined ? { kind: "repo", repoId } : { kind: "task", repoId, taskId };
+}
+
+function keyOf(scope: ChatScope): string {
+  switch (scope.kind) {
+    case "repo":
+      return `${scope.repoId}:`;
+    case "task":
+      return `${scope.repoId}:${scope.taskId}`;
+    case "exploration":
+      return `exploration:${scope.explorationId}`;
+  }
+}
+
+/** An exploration's title from its first message: the first line, capped at {@link MAX_TITLE_CHARS}. */
+export function explorationTitleFrom(text: string): string {
+  const line = text.trim().split("\n")[0]!.trim();
+  return line.length > MAX_TITLE_CHARS ? `${line.slice(0, MAX_TITLE_CHARS - 1)}…` : line;
+}
+
 export interface ChatServiceOptions {
   adapters: Partial<Record<AgentCli, AgentAdapter>>;
   /** Registered repos; the repo chat lists them all, with env variable names but no values. */
@@ -64,6 +100,12 @@ export interface ChatServiceOptions {
   memories: Pick<Repositories["memories"], "relevant">;
   messages: Pick<
     Repositories["chatMessages"],
+    "list" | "latestSession" | "insert" | "setActions" | "deleteConversation"
+  >;
+  /** Discover explorations; without them every exploration scope is not found. */
+  explorations?: Pick<Repositories["explorations"], "get" | "update" | "touch" | "setUnread">;
+  explorationMessages?: Pick<
+    Repositories["explorationMessages"],
     "list" | "latestSession" | "insert" | "setActions" | "deleteConversation"
   >;
   /** Earlier messages a turn on a fresh CLI session carries; defaults to {@link CHAT_HISTORY_LIMIT}. */
@@ -81,8 +123,9 @@ export const CHAT_HISTORY_LIMIT = 20;
 /** At most one `chat.upserted` per this many ms while a reply streams in as the draft. */
 export const CHAT_DRAFT_THROTTLE_MS = 100;
 
-/** One conversation (a repo's or a task's): the state clients see, plus the CLI session and the running turn. */
+/** One conversation (a repo's, a task's or an exploration's): the state clients see, plus the CLI session and the running turn. */
 interface ChatEntry {
+  scope: ChatScope;
   state: ChatState;
   sessionId: string | null;
   /** The CLI `sessionId` belongs to; a turn on another CLI starts a new session. */
@@ -136,12 +179,19 @@ function stateRepo(repo: Repo): ChatStateRepo {
   };
 }
 
+/** A repo or task chat's `create-task` without the fields only explorations fill in. */
+function stripExplorationFields(action: ChatActionProposal): ChatActionProposal {
+  if (action.kind !== "create-task") return action;
+  return { kind: action.kind, title: action.title, description: action.description };
+}
+
 function message(role: ChatMessage["role"], text: string, actions: ChatAction[] = []): ChatMessage {
   return { id: randomUUID(), role, text, actions, createdAt: new Date().toISOString() };
 }
 
 /**
- * The chat: one conversation per repo, plus one per task, stored in SQLite
+ * The chat: one conversation per repo, plus one per task and one per Discover
+ * exploration, stored in SQLite
  * and loaded on first use. A task's conversation always focuses that task
  * (archived ones too); the repo's never has a focused task. Each message runs
  * the repo's default CLI once, headless and read-only in the repo's checkout,
@@ -166,14 +216,18 @@ export function createChatService({
   backlogItems,
   memories,
   messages,
+  explorations,
+  explorationMessages,
   historyLimit = CHAT_HISTORY_LIMIT,
   modelFor,
   publish,
 }: ChatServiceOptions) {
-  /** Keyed by `${repoId}:${taskId ?? ""}`. */
+  /** Keyed by {@link keyOf}. */
   const chats = new Map<string, ChatEntry>();
   /** Tasks being or already deleted: their chat takes no new turn. */
   const forgotten = new Set<string>();
+  /** Explorations being or already deleted. */
+  const forgottenExplorations = new Set<string>();
 
   function repoOf(repoId: string): Repo {
     const repo = repos.get(repoId);
@@ -188,19 +242,44 @@ export function createChatService({
     return task;
   }
 
-  function entryFor(repoId: string, taskId: string | null): ChatEntry {
-    const key = `${repoId}:${taskId ?? ""}`;
+  /** The exploration; {@link ExplorationNotFoundError} for an unknown or forgotten one. */
+  function explorationOf(id: string): ExplorationRow {
+    const row = forgottenExplorations.has(id) ? undefined : explorations?.get(id);
+    if (!row || !explorationMessages) throw new ExplorationNotFoundError(id);
+    return row;
+  }
+
+  /** The exploration's scope repos that are still registered, in order: the first is home. */
+  function liveScope(row: ExplorationRow): Repo[] {
+    return row.repoIds.flatMap((id) => {
+      const repo = repos.get(id);
+      return repo ? [repo] : [];
+    });
+  }
+
+  function entryFor(scope: ChatScope, homeRepoId: string): ChatEntry {
+    const key = keyOf(scope);
     let entry = chats.get(key);
     if (!entry) {
-      const session = messages.latestSession(repoId, taskId);
+      const taskId = scope.kind === "task" ? scope.taskId : null;
+      const explorationId = scope.kind === "exploration" ? scope.explorationId : null;
+      const session =
+        explorationId !== null
+          ? explorationMessages!.latestSession(explorationId)
+          : messages.latestSession(homeRepoId, taskId);
       entry = {
+        scope,
         state: {
-          repoId,
+          repoId: homeRepoId,
           taskId,
+          explorationId,
           busy: false,
           activity: null,
           draft: null,
-          messages: messages.list(repoId, taskId),
+          messages:
+            explorationId !== null
+              ? explorationMessages!.list(explorationId)
+              : messages.list(homeRepoId, taskId),
         },
         sessionId: session?.sessionId ?? null,
         sessionCli: session?.cli ?? null,
@@ -215,11 +294,59 @@ export function createChatService({
     return entry;
   }
 
-  /** The repo and the conversation: the task's when `taskId` is given, else the repo's. */
-  function open(repoId: string, taskId: string | undefined): { repo: Repo; entry: ChatEntry } {
-    const repo = repoOf(repoId);
-    if (taskId !== undefined) taskOf(repo, taskId);
-    return { repo, entry: entryFor(repo.id, taskId ?? null) };
+  /**
+   * The conversation of a scope. Throws {@link RepoNotFoundError},
+   * {@link TaskNotFoundError} or {@link ExplorationNotFoundError} when what it
+   * belongs to is gone.
+   */
+  function open(scope: ChatScope): ChatEntry {
+    if (scope.kind === "exploration") {
+      const row = explorationOf(scope.explorationId);
+      return entryFor(scope, row.repoIds[0]!);
+    }
+    const repo = repoOf(scope.repoId);
+    if (scope.kind === "task") taskOf(repo, scope.taskId);
+    return entryFor(scope, repo.id);
+  }
+
+  /** Stores a conversation's message. */
+  function insertMessage(
+    entry: ChatEntry,
+    msg: ChatMessage,
+    session: { sessionId: string; cli: AgentCli } | undefined,
+  ): void {
+    const values = {
+      id: msg.id,
+      role: msg.role,
+      text: msg.text,
+      actions: msg.actions,
+      createdAt: new Date(msg.createdAt),
+      ...(session ? { sessionId: session.sessionId, cli: session.cli } : {}),
+    };
+    if (entry.scope.kind === "exploration") {
+      explorationMessages!.insert({ ...values, explorationId: entry.scope.explorationId });
+    } else {
+      messages.insert({ ...values, repoId: entry.state.repoId, taskId: entry.state.taskId });
+    }
+  }
+
+  function storeActions(entry: ChatEntry, messageId: string, actions: ChatAction[]): void {
+    if (entry.scope.kind === "exploration") explorationMessages!.setActions(messageId, actions);
+    else messages.setActions(messageId, actions);
+  }
+
+  function deleteConversation(entry: ChatEntry): void {
+    if (entry.scope.kind === "exploration") {
+      explorationMessages!.deleteConversation(entry.scope.explorationId);
+    } else {
+      messages.deleteConversation(entry.state.repoId, entry.state.taskId);
+    }
+  }
+
+  /** Marks an exploration's conversation unread; a no-op for repo and task chats. */
+  function markUnread(entry: ChatEntry): void {
+    if (entry.scope.kind === "exploration")
+      explorations?.setUnread(entry.scope.explorationId, true);
   }
 
   /** Replaces the entry's state and announces it. */
@@ -241,16 +368,7 @@ export function createChatService({
       patch,
     }: { session?: { sessionId: string; cli: AgentCli }; patch?: Partial<ChatState> } = {},
   ): ChatState {
-    messages.insert({
-      id: msg.id,
-      repoId: entry.state.repoId,
-      taskId: entry.state.taskId,
-      role: msg.role,
-      text: msg.text,
-      actions: msg.actions,
-      createdAt: new Date(msg.createdAt),
-      ...(session ? { sessionId: session.sessionId, cli: session.cli } : {}),
-    });
+    insertMessage(entry, msg, session);
     return update(entry, { ...patch, messages: [...entry.state.messages, msg] });
   }
 
@@ -269,7 +387,64 @@ export function createChatService({
       .map(({ id, question }) => ({ id, question }));
   }
 
-  async function runTurn(entry: ChatEntry, repo: Repo, text: string): Promise<void> {
+  /** The prompt pieces of an exploration turn, over its live scope repos (home first). */
+  function explorationTurn(scopeRepos: readonly Repo[], text: string) {
+    const home = scopeRepos[0]!;
+    const unarchived = tasks.list().filter((t) => t.archivedAt === null);
+    const state = {
+      repos: scopeRepos.map((r) => ({
+        id: r.id,
+        name: r.name,
+        host: remoteHost(r.remoteUrl),
+        tasks: unarchived.filter((t) => t.repoId === r.id),
+        backlog: backlogItems.list(r.id),
+      })),
+      memories: memories.relevant(home.id, text),
+      text,
+    };
+    const refs = referenceReposFrom(
+      repos,
+      home.id,
+      scopeRepos.slice(1).map((r) => r.id),
+    );
+    const scopeIds = new Set(scopeRepos.map((r) => r.id));
+    /** Only `create-task`, in a scope repo (home otherwise), reading only other scope repos. */
+    const actions = (proposed: readonly ChatActionProposal[]): ChatActionProposal[] =>
+      proposed.flatMap((a) => {
+        if (a.kind !== "create-task") return [];
+        const repoId = a.repoId !== undefined && scopeIds.has(a.repoId) ? a.repoId : home.id;
+        const referenceRepoIds = [
+          ...new Set((a.referenceRepoIds ?? []).filter((id) => scopeIds.has(id) && id !== repoId)),
+        ];
+        return [
+          {
+            kind: a.kind,
+            title: a.title,
+            description: a.description,
+            repoId,
+            ...(referenceRepoIds.length > 0 ? { referenceRepoIds } : {}),
+          },
+        ];
+      });
+    return {
+      refs,
+      prompt: (history?: readonly { role: "user" | "assistant"; text: string }[]) =>
+        exploreStatePrompt(history ? { ...state, history } : state),
+      systemPrompt: exploreSystemPrompt(refs),
+      actions,
+    };
+  }
+
+  /**
+   * Runs one turn. `repo` is the conversation's repo, or an exploration's home;
+   * `scopeRepos` (explorations only) are its live scope repos, home first.
+   */
+  async function runTurn(
+    entry: ChatEntry,
+    repo: Repo,
+    text: string,
+    scopeRepos: readonly Repo[] | null = null,
+  ): Promise<void> {
     const generation = entry.generation;
     const current = () => entry.generation === generation;
     const controller = new AbortController();
@@ -304,13 +479,16 @@ export function createChatService({
     try {
       const adapter = adapters[cli];
       if (!adapter) throw new Error(`No adapter for the ${cli} CLI`);
-      const repoTasks = tasks.list().filter((t) => t.repoId === repo.id && t.archivedAt === null);
+      const exploring = scopeRepos ? explorationTurn(scopeRepos, text) : null;
+      const repoTasks = exploring
+        ? []
+        : tasks.list().filter((t) => t.repoId === repo.id && t.archivedAt === null);
       const open = Object.fromEntries(repoTasks.map((t) => [t.id, openQuestions(t)]));
       // A task's conversation focuses that task, archived or not; the repo's has no focus.
       const focusTask = entry.state.taskId === null ? undefined : tasks.get(entry.state.taskId);
       // Only the repo's own conversation acts on registered repos. Decided by the
       // conversation, not by `focusTask`: a deleted task's conversation is still a task chat.
-      const repoChat = entry.state.taskId === null;
+      const repoChat = entry.state.taskId === null && entry.scope.kind === "repo";
       // The focused task's worktree, when it is still on disk, so the agent can read it.
       const worktreePath =
         focusTask?.worktreePath && existsSync(focusTask.worktreePath)
@@ -332,15 +510,20 @@ export function createChatService({
               : {}),
           }
         : undefined;
-      const state = {
-        tasks: repoTasks,
-        backlog: backlogItems.list(repo.id),
-        questions: open,
-        ...(focus ? { focus } : {}),
-        memories: memories.relevant(repo.id, [text, focusTask?.title].filter(Boolean).join(" ")),
-        ...(repoChat ? { repos: repos.list().map(stateRepo), currentRepoId: repo.id } : {}),
-        text,
-      };
+      const state = exploring
+        ? null
+        : {
+            tasks: repoTasks,
+            backlog: backlogItems.list(repo.id),
+            questions: open,
+            ...(focus ? { focus } : {}),
+            memories: memories.relevant(
+              repo.id,
+              [text, focusTask?.title].filter(Boolean).join(" "),
+            ),
+            ...(repoChat ? { repos: repos.list().map(stateRepo), currentRepoId: repo.id } : {}),
+            text,
+          };
       // The user and assistant messages before the one being answered.
       const history = entry.state.messages
         .slice(0, -1)
@@ -348,17 +531,27 @@ export function createChatService({
         .slice(-historyLimit);
       const model = modelFor(cli);
       const env = cliEnvFor(repo, cli);
-      // A task's conversation reads the task's own reference repos, like its agents; the repo's reads the repo's.
-      const refs = focusTask
-        ? referenceReposFrom(repos, focusTask.repoId, focusTask.referenceRepoIds)
-        : referenceReposOf(repos, repo.id);
+      // A task's conversation reads the task's own reference repos, like its agents; the repo's
+      // reads the repo's; an exploration's reads every other repo in scope.
+      const refs = exploring
+        ? exploring.refs
+        : focusTask
+          ? referenceReposFrom(repos, focusTask.repoId, focusTask.referenceRepoIds)
+          : referenceReposOf(repos, repo.id);
+      // A resumed session already holds the conversation.
+      const promptFor = (resumed: boolean): string =>
+        exploring
+          ? exploring.prompt(resumed ? undefined : history)
+          : chatStatePrompt(resumed ? state! : { ...state!, history });
+      const systemPrompt = exploring
+        ? exploring.systemPrompt
+        : chatSystemPrompt(refs, { repoActions: repoChat });
 
       const attempt = async (resumeSessionId?: string): Promise<AgentResult> => {
         const run = adapter.run({
           cwd,
-          // A resumed session already holds the conversation.
-          prompt: chatStatePrompt(resumeSessionId ? state : { ...state, history }),
-          systemPrompt: chatSystemPrompt(refs, { repoActions: repoChat }),
+          prompt: promptFor(resumeSessionId !== undefined),
+          systemPrompt,
           permissions: permissionsFor(
             cli,
             "read-only",
@@ -431,13 +624,18 @@ export function createChatService({
         ? message(
             "assistant",
             parsed.data.reply,
-            parsed.data.actions
-              // A task's chat is never offered actions on repos; drop any it proposes anyway.
-              .filter((a) => repoChat || a.kind !== "update-repo-env")
-              .map((a) => ({ ...a, id: randomUUID(), appliedAt: null })),
+            (exploring
+              ? exploring.actions(parsed.data.actions)
+              : parsed.data.actions
+                  // A task's chat is never offered actions on repos; drop any it proposes anyway.
+                  .filter((a) => repoChat || a.kind !== "update-repo-env")
+                  // Only explorations pick a create-task's repo and references.
+                  .map(stripExplorationFields)
+            ).map((a) => ({ ...a, id: randomUUID(), appliedAt: null })),
           )
         : message("assistant", result.text);
       dropDraft();
+      markUnread(entry);
       append(entry, reply, {
         session: { sessionId: result.sessionId, cli },
         patch: { draft: null },
@@ -450,6 +648,7 @@ export function createChatService({
           ? error.message
           : "The chat agent failed";
       dropDraft();
+      markUnread(entry);
       append(entry, message("error", text), { patch: { draft: null } });
     } finally {
       if (current()) {
@@ -462,25 +661,32 @@ export function createChatService({
 
   return {
     /**
-     * The repo's chat, or the task's own when `taskId` is given; empty until
-     * the first message. Throws {@link TaskNotFoundError} for a task that is
-     * not the repo's.
+     * A conversation; empty until the first message. Throws
+     * {@link TaskNotFoundError} for a task that is not the repo's and
+     * {@link ExplorationNotFoundError} for an unknown exploration.
      */
-    get(repoId: string, taskId?: string): ChatState {
-      return open(repoId, taskId).entry.state;
+    get(scope: ChatScope): ChatState {
+      return open(scope).state;
+    },
+
+    /** True while the conversation answers; reads only what is in memory. */
+    isBusy(scope: ChatScope): boolean {
+      return chats.get(keyOf(scope))?.state.busy ?? false;
     },
 
     /**
      * Sends a message and starts the agent's answer in the background.
      * `/clear` aborts any running answer and starts over; anything else is
-     * refused with {@link ChatBusyError} while the conversation answers. With
-     * `taskId` the message goes to that task's conversation: the prompt gives
-     * the task in full, and when it has a worktree on disk the answer runs
-     * read-only in it. Without, it goes to the repo's chat, which runs in the
-     * repo's checkout.
+     * refused with {@link ChatBusyError} while the conversation answers. A
+     * task's conversation gets the task in full, and when it has a worktree on
+     * disk the answer runs read-only in it; the repo's chat runs in the repo's
+     * checkout. An exploration's runs in its home repo (the first scope repo
+     * still registered) and reads the others; with none left it throws
+     * {@link RepoNotFoundError}. Its first message names a still-default
+     * exploration, and every message bumps its `updatedAt`.
      */
-    send(repoId: string, text: string, taskId?: string): ChatState {
-      const { repo, entry } = open(repoId, taskId);
+    send(scope: ChatScope, text: string): ChatState {
+      const entry = open(scope);
       const trimmed = text.trim();
       if (trimmed === CHAT_CLEAR_COMMAND) {
         entry.controller?.abort();
@@ -490,14 +696,30 @@ export function createChatService({
         entry.sessionId = null;
         entry.sessionCli = null;
         entry.sessionCwd = null;
-        messages.deleteConversation(repo.id, entry.state.taskId);
+        deleteConversation(entry);
         return update(entry, { busy: false, activity: null, draft: null, messages: [] });
       }
       if (entry.state.busy) throw new ChatBusyError();
+      let repo: Repo;
+      let scopeRepos: Repo[] | null = null;
+      if (scope.kind === "exploration") {
+        const row = explorationOf(scope.explorationId);
+        scopeRepos = liveScope(row);
+        if (scopeRepos.length === 0) throw new RepoNotFoundError(row.repoIds[0]!);
+        repo = scopeRepos[0]!;
+        const firstMessage = !entry.state.messages.some((m) => m.role === "user");
+        if (row.title === DEFAULT_EXPLORATION_TITLE && firstMessage) {
+          explorations!.update(row.id, { title: explorationTitleFrom(trimmed) });
+        } else {
+          explorations!.touch(row.id);
+        }
+      } else {
+        repo = repoOf(scope.repoId);
+      }
       const state = append(entry, message("user", trimmed), {
         patch: { busy: true, activity: null, draft: null },
       });
-      const turn: Promise<void> = runTurn(entry, repo, trimmed).finally(() => {
+      const turn: Promise<void> = runTurn(entry, repo, trimmed, scopeRepos).finally(() => {
         if (entry.turn === turn) entry.turn = null;
       });
       entry.turn = turn;
@@ -509,8 +731,8 @@ export function createChatService({
      * first `appliedAt`. Throws {@link ChatActionNotFoundError} for an action
      * not in the chat (e.g. after `/clear`).
      */
-    markApplied(repoId: string, actionId: string, taskId?: string): ChatState {
-      const { entry } = open(repoId, taskId);
+    markApplied(scope: ChatScope, actionId: string): ChatState {
+      const entry = open(scope);
       const found = entry.state.messages.some((m) => m.actions.some((a) => a.id === actionId));
       if (!found) throw new ChatActionNotFoundError(actionId);
       const alreadyApplied = entry.state.messages.some((m) =>
@@ -522,7 +744,7 @@ export function createChatService({
         messages: entry.state.messages.map((m) => {
           if (!m.actions.some((a) => a.id === actionId)) return m;
           const actions = m.actions.map((a) => (a.id === actionId ? { ...a, appliedAt } : a));
-          messages.setActions(m.id, actions);
+          storeActions(entry, m.id, actions);
           return { ...m, actions };
         }),
       });
@@ -533,20 +755,15 @@ export function createChatService({
      * Allowed while the chat answers. Throws {@link ChatMessageNotFoundError}
      * for a message not in the chat (e.g. after `/clear`) or not from the assistant.
      */
-    addAction(
-      repoId: string,
-      messageId: string,
-      proposal: ChatActionProposal,
-      taskId?: string,
-    ): ChatState {
-      const { entry } = open(repoId, taskId);
+    addAction(scope: ChatScope, messageId: string, proposal: ChatActionProposal): ChatState {
+      const entry = open(scope);
       const target = entry.state.messages.find((m) => m.id === messageId);
       if (!target || target.role !== "assistant") throw new ChatMessageNotFoundError(messageId);
       const actions: ChatAction[] = [
         ...target.actions,
         { ...proposal, id: randomUUID(), appliedAt: null },
       ];
-      messages.setActions(target.id, actions);
+      storeActions(entry, target.id, actions);
       return update(entry, {
         messages: entry.state.messages.map((m) => (m.id === target.id ? { ...m, actions } : m)),
       });
@@ -562,6 +779,7 @@ export function createChatService({
       }
       chats.clear();
       forgotten.clear();
+      forgottenExplorations.clear();
     },
 
     /**
@@ -581,6 +799,24 @@ export function createChatService({
         await entry.turn?.catch(() => undefined);
         chats.delete(key);
       }
+    },
+
+    /**
+     * Ends an exploration's chat before it is deleted: refuses new turns,
+     * aborts its running turn and waits until that turn's CLI run has ended,
+     * then forgets the conversation. Its stored messages go with it.
+     */
+    async forgetExploration(explorationId: string): Promise<void> {
+      forgottenExplorations.add(explorationId);
+      const key = keyOf({ kind: "exploration", explorationId });
+      const entry = chats.get(key);
+      if (!entry) return;
+      entry.generation += 1;
+      cancelDraft(entry);
+      entry.controller?.abort();
+      entry.controller = null;
+      await entry.turn?.catch(() => undefined);
+      chats.delete(key);
     },
 
     /** Aborts every running answer; their results are dropped. */

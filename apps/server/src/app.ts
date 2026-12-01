@@ -28,7 +28,8 @@ import type {
 import { Hono } from "hono";
 import { agentRoutes } from "./agents.js";
 import { backlogRoutes, type BacklogRouteOptions } from "./backlog.js";
-import { chatRoutes } from "./chat.js";
+import { chatRoutes, explorationScopeOf, repoScopeOf } from "./chat.js";
+import { explorationRoutes, type ExplorationRouteService } from "./explorations.js";
 import { cliRoutes } from "./clis.js";
 import { hostGuard, requireToken, tokenExchange } from "./auth.js";
 import { connectionRoutes, type ConnectionRoutesOptions } from "./connections.js";
@@ -76,8 +77,10 @@ export interface AppOptions {
   backlog?: BacklogRouteOptions;
   /** Memory and repo stores; omit to leave the memory routes out (e.g. in tests). */
   memories?: MemoryRouteStores;
-  /** The repo and task chats; omit to leave the chat routes out (e.g. in tests). */
+  /** The repo, task and exploration chats; omit to leave the chat routes out (e.g. in tests). */
   chat?: Pick<ChatService, "get" | "send" | "markApplied" | "addAction">;
+  /** Discover's explorations; omit to leave the exploration routes out (e.g. in tests). */
+  explorations?: ExplorationRouteService;
   /** Agent CLI usage limits; omit to leave the quota route out (e.g. in tests). */
   quota?: Pick<QuotaTracker, "state">;
   /** Agent CLI detection, started at launch; omit to leave the CLI route out (e.g. in tests). */
@@ -126,6 +129,7 @@ export function createApp({
   backlog,
   memories,
   chat,
+  explorations,
   quota,
   clis,
   data,
@@ -170,9 +174,11 @@ export function createApp({
   }
   if (memories) app.route("/api/repos/:repoId/memories", memoryRoutes(memories, { broadcast }));
   if (chat) {
-    app.route("/api/repos/:repoId/chat", chatRoutes(chat));
-    app.route("/api/repos/:repoId/tasks/:taskId/chat", chatRoutes(chat));
+    app.route("/api/repos/:repoId/chat", chatRoutes(chat, repoScopeOf));
+    app.route("/api/repos/:repoId/tasks/:taskId/chat", chatRoutes(chat, repoScopeOf));
+    app.route("/api/explorations/:explorationId/chat", chatRoutes(chat, explorationScopeOf));
   }
+  if (explorations) app.route("/api/explorations", explorationRoutes(explorations));
   if (projectRuns) {
     app.route("/api/repos/:repoId/run", projectRunRoutes(projectRuns));
     app.route("/api/project-runs", projectRunListRoutes(projectRuns));

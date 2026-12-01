@@ -10,6 +10,8 @@ import {
   getArtifactText,
   getBacklogRunner,
   getChat,
+  listExplorations,
+  type ChatTarget,
   getQuota,
   getRepoFile,
   getRepoSync,
@@ -112,6 +114,10 @@ export const queryKeys = {
   quota: ["quota"] as const,
   /** A repo's chat (`taskId` null) or a task's own; written in place by `chat.upserted`. */
   chat: (repoId: string, taskId?: string | null) => ["chat", repoId, taskId ?? null] as const,
+  /** Discover's explorations; `busy` is patched by `chat.upserted`, refetched when a turn ends. */
+  explorations: ["explorations"] as const,
+  /** An exploration's conversation; written in place by `chat.upserted`. */
+  explorationChat: (explorationId: string) => ["exploration-chat", explorationId] as const,
   /** Whether the server can transcribe; saving the voice model or a finished download invalidates it. */
   voiceStatus: ["voice", "status"] as const,
   /** The speech model download; written in place by `voice.download`. */
@@ -339,13 +345,26 @@ export const voiceQuery = queryOptions({
   staleTime: Infinity,
 });
 
+/** The query key of a conversation. */
+export function chatKeyOf(target: ChatTarget) {
+  return "explorationId" in target
+    ? queryKeys.explorationChat(target.explorationId)
+    : queryKeys.chat(target.repoId, target.taskId);
+}
+
 /** Written in place by `chat.upserted`, so it never goes stale once loaded. */
-export const chatQuery = (repoId: string, taskId?: string) =>
+export const chatQuery = (target: ChatTarget) =>
   queryOptions({
-    queryKey: queryKeys.chat(repoId, taskId),
-    queryFn: () => getChat(repoId, taskId),
+    queryKey: chatKeyOf(target),
+    queryFn: () => getChat(target),
     staleTime: Infinity,
   });
+
+/** Discover's explorations; live `busy` comes from `chat.upserted`. */
+export const explorationsQuery = queryOptions({
+  queryKey: queryKeys.explorations,
+  queryFn: listExplorations,
+});
 
 /** Written in place by `quota.changed`. */
 export const quotaQuery = queryOptions({ queryKey: queryKeys.quota, queryFn: getQuota });

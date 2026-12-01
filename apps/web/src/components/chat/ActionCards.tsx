@@ -7,6 +7,7 @@ import {
   createBacklogItem,
   markChatActionApplied,
   updateRepoCliEnv,
+  type ChatTarget,
 } from "../../api";
 import {
   actionAvailability,
@@ -16,7 +17,7 @@ import {
   type ChatActionSummary,
 } from "../../chat";
 import { cn } from "../../lib/utils";
-import { queryKeys, reposQuery, taskGrillQuery } from "../../query";
+import { chatKeyOf, queryKeys, reposQuery, taskGrillQuery } from "../../query";
 import { errorMessage } from "../../settings-forms";
 import { GATE_REASONS } from "../../task-view";
 import { CheckIcon } from "../icons";
@@ -37,20 +38,21 @@ const LONG_DESCRIPTION_CHARS = 280;
  */
 export function ActionCard({
   action,
+  target,
   repoId,
-  taskId,
   tasks,
   needs,
 }: {
   action: ChatAction;
+  /** The conversation that holds the action. */
+  target: ChatTarget;
+  /** The conversation's repo: the repo's or task's, or an exploration's home. */
   repoId: string;
-  /** The conversation's task; undefined for the repo chat. */
-  taskId: string | undefined;
   tasks: readonly Task[];
   needs: boolean;
 }) {
   if (action.kind === "update-repo-env") {
-    return <RepoEnvCard action={action} repoId={repoId} chatTaskId={taskId} />;
+    return <RepoEnvCard action={action} repoId={repoId} target={target} />;
   }
   const task = chatActionTask(action, tasks, repoId);
   const availability = actionAvailability(action, tasks, repoId);
@@ -60,7 +62,7 @@ export function ActionCard({
       <CreateTaskCard
         action={action}
         repoId={repoId}
-        chatTaskId={taskId}
+        target={target}
         summary={summary}
         availability={availability}
       />
@@ -73,8 +75,7 @@ export function ActionCard({
         title={<span className="mono text-muted-foreground">{summary.title}</span>}
         availability={availability}
         apply={{ variant: "default", pending: false, error: null, run: async () => false }}
-        repoId={repoId}
-        chatTaskId={taskId}
+        target={target}
         actionId={action.id}
       />
     );
@@ -83,8 +84,7 @@ export function ActionCard({
     <TaskActionCard
       action={action}
       task={task}
-      repoId={repoId}
-      chatTaskId={taskId}
+      target={target}
       summary={summary}
       availability={availability}
       needs={needs}
@@ -97,16 +97,14 @@ type TaskChatAction = Exclude<ChatAction, { kind: "create-task" | "update-repo-e
 function TaskActionCard({
   action,
   task,
-  repoId,
-  chatTaskId,
+  target,
   summary,
   availability,
   needs,
 }: {
   action: TaskChatAction;
   task: Task;
-  repoId: string;
-  chatTaskId: string | undefined;
+  target: ChatTarget;
   summary: ChatActionSummary;
   availability: ChatActionAvailability;
   needs: boolean;
@@ -199,8 +197,7 @@ function TaskActionCard({
       }
       availability={answered ?? availability}
       apply={{ variant, pending: taskAction.pending, error: taskAction.error, run }}
-      repoId={repoId}
-      chatTaskId={chatTaskId}
+      target={target}
       actionId={action.id}
     />
   );
@@ -209,32 +206,46 @@ function TaskActionCard({
 function CreateTaskCard({
   action,
   repoId,
-  chatTaskId,
+  target,
   summary,
   availability,
 }: {
   action: Extract<ChatAction, { kind: "create-task" }>;
   repoId: string;
-  chatTaskId: string | undefined;
+  target: ChatTarget;
   summary: ChatActionSummary;
   availability: ChatActionAvailability;
 }) {
   const queryClient = useQueryClient();
+  const repos = useQuery(reposQuery);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const long = action.description.length > LONG_DESCRIPTION_CHARS;
+  // An exploration names the scope repo the item goes in, and the others it reads.
+  const targetRepoId = action.repoId ?? repoId;
+  const targetRepo = repos.data?.find((r) => r.id === targetRepoId);
+  const references = action.referenceRepoIds ?? [];
+  const label =
+    targetRepoId !== repoId && targetRepo
+      ? `${summary.label} in ${targetRepo.name}`
+      : summary.label;
+  const gone =
+    action.repoId !== undefined && repos.data !== undefined && targetRepo === undefined
+      ? ({ kind: "unavailable", reason: "This repository no longer exists" } as const)
+      : undefined;
 
   async function run(): Promise<boolean> {
     setPending(true);
     setError(null);
     try {
-      await createBacklogItem(repoId, {
+      await createBacklogItem(targetRepoId, {
         origin: { kind: "free-text" },
         title: action.title,
         freeText: action.description,
+        ...(references.length > 0 ? { referenceRepoIds: references } : {}),
       });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.backlog(repoId) });
+      void queryClient.invalidateQueries({ queryKey: queryKeys.backlog(targetRepoId) });
       return true;
     } catch (cause) {
       setError(errorMessage(cause));
@@ -244,9 +255,13 @@ function CreateTaskCard({
     }
   }
 
+  const referenceNames = references
+    .map((id) => repos.data?.find((r) => r.id === id)?.name)
+    .filter((name): name is string => name !== undefined);
+
   return (
     <CardShell
-      summary={summary}
+      summary={{ ...summary, label }}
       title={
         <span className="min-w-0 font-semibold break-words text-foreground-strong">
           {action.title}
@@ -267,12 +282,16 @@ function CreateTaskCard({
               {expanded ? "Show less" : "Show more"}
             </button>
           )}
+          {referenceNames.length > 0 && (
+            <span className="text-meta text-muted-foreground">
+              Reads {referenceNames.join(", ")}
+            </span>
+          )}
         </div>
       }
-      availability={availability}
+      availability={gone ?? availability}
       apply={{ variant: "default", pending, error, run }}
-      repoId={repoId}
-      chatTaskId={chatTaskId}
+      target={target}
       actionId={action.id}
     />
   );
@@ -282,18 +301,18 @@ function CreateTaskCard({
 function RepoEnvCard({
   action,
   repoId,
-  chatTaskId,
+  target,
 }: {
   action: Extract<ChatAction, { kind: "update-repo-env" }>;
   /** The repo whose conversation holds the action, not necessarily the one it changes. */
   repoId: string;
-  chatTaskId: string | undefined;
+  target: ChatTarget;
 }) {
   const queryClient = useQueryClient();
   const repos = useQuery(reposQuery);
-  const target = repos.data?.find((r) => r.id === action.repoId);
+  const changed = repos.data?.find((r) => r.id === action.repoId);
   const availability = actionAvailability(action, [], repoId, repos.data);
-  const summary = chatActionSummary(action, undefined, target);
+  const summary = chatActionSummary(action, undefined, changed);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -323,7 +342,7 @@ function RepoEnvCard({
         <span
           className={cn(
             "min-w-0 font-semibold break-words",
-            target ? "text-foreground-strong" : "mono text-muted-foreground",
+            changed ? "text-foreground-strong" : "mono text-muted-foreground",
           )}
         >
           {summary.title}
@@ -338,8 +357,7 @@ function RepoEnvCard({
       }
       availability={availability}
       apply={{ variant: "default", pending, error, run }}
-      repoId={repoId}
-      chatTaskId={chatTaskId}
+      target={target}
       actionId={action.id}
     />
   );
@@ -360,8 +378,7 @@ function CardShell({
   detail,
   availability,
   apply,
-  repoId,
-  chatTaskId,
+  target,
   actionId,
 }: {
   summary: ChatActionSummary;
@@ -370,9 +387,8 @@ function CardShell({
   detail?: ReactNode;
   availability: ChatActionAvailability;
   apply: ApplyAction;
-  repoId: string;
-  /** The task whose conversation holds the action; undefined for the repo chat. */
-  chatTaskId: string | undefined;
+  /** The conversation that holds the action. */
+  target: ChatTarget;
   actionId: string;
 }) {
   const queryClient = useQueryClient();
@@ -385,8 +401,8 @@ function CardShell({
     setMarking(true);
     setMarkError(null);
     try {
-      const next = await markChatActionApplied(repoId, actionId, chatTaskId);
-      queryClient.setQueryData<ChatState>(queryKeys.chat(repoId, chatTaskId), next);
+      const next = await markChatActionApplied(target, actionId);
+      queryClient.setQueryData<ChatState>(chatKeyOf(target), next);
     } catch (cause) {
       setMarkError(errorMessage(cause));
     } finally {

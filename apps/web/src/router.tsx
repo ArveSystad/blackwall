@@ -6,7 +6,9 @@ import {
   lazyRouteComponent,
   notFound,
   redirect,
+  useRouterState,
 } from "@tanstack/react-router";
+import { Suspense, useState } from "react";
 import { ArchiveLaunchesProvider } from "./components/ArchiveLaunchesProvider";
 import { ChatPanel } from "./components/ChatPanel";
 import { GridLayout, GridWindow } from "./components/GridLayout";
@@ -25,6 +27,10 @@ import { Settings } from "./settings-chunk";
 import { isSettingsSection } from "./settings-sections";
 import { isSettingsPath } from "./settings-shutter";
 import { useChatHotkey } from "./chat";
+import { isDiscoverSearch, validateDiscoverSearch } from "./discover";
+import { Discover } from "./discover-chunk";
+import { cn } from "./lib/utils";
+import { ModeLayerContext } from "./mode-layer";
 import { useSearchHotkey } from "./search-palette";
 import { useSystemThemeSync, useThemeHotkey } from "./theme";
 import { recordWindowOrigin } from "./window-origin";
@@ -39,7 +45,16 @@ const MyPullRequests = lazyRouteComponent(
   "MyPullRequests",
 );
 
+/**
+ * The hidden mode layer: no paint (`visibility`), its subtree skipped (`content-visibility`, which
+ * also stops descendants that turn themselves visible on hover), and `inert` keeps focus, pointer
+ * input and the accessibility tree out. State, DOM and scroll positions stay.
+ */
+const HIDDEN_LAYER = "invisible [content-visibility:hidden]";
+
 const rootRoute = createRootRoute({
+  /** Discover's params over any Work URL; Work's own path and search stay underneath. */
+  validateSearch: validateDiscoverSearch,
   component: function Root() {
     // App-wide shortcuts that must work on every route, Settings included.
     useThemeHotkey();
@@ -47,18 +62,45 @@ const rootRoute = createRootRoute({
     useChatHotkey();
     useSearchHotkey();
     useVoiceActions();
+    const discover = useRouterState({ select: (s) => isDiscoverSearch(s.location.search) });
+    // Discover mounts the first time it opens and stays mounted after that.
+    const [discoverMounted, setDiscoverMounted] = useState(discover);
+    if (discover && !discoverMounted) setDiscoverMounted(true);
     return (
       <div className="flex h-full min-h-0 flex-col bg-background">
         <div className="bw-titlebar" aria-hidden />
         <TopBar />
-        {/* The chat stays open beside every page: the shell, Settings and Stats. */}
+        {/* The chat stays open beside every Work page: the shell, Settings and Stats. */}
         <div className="flex min-h-0 flex-1">
-          {/* Settings slides down over the outlet as a shutter, under the TopBar and beside the chat. */}
+          {/*
+            Work and Discover are layers in one box, so switching never unmounts either: each comes
+            back exactly as it was left. Settings slides down over the outlet as a shutter, under
+            the TopBar and beside the chat.
+          */}
           <div className="relative min-h-0 min-w-0 flex-1 [view-transition-name:bw-route]">
-            <Outlet />
-            <SettingsShutter />
+            <div className={cn("absolute inset-0", discover && HIDDEN_LAYER)} inert={discover}>
+              <ModeLayerContext value={!discover}>
+                <Outlet />
+                <SettingsShutter />
+              </ModeLayerContext>
+            </div>
+            {discoverMounted && (
+              <div
+                className={cn("absolute inset-0 bg-background", !discover && HIDDEN_LAYER)}
+                inert={!discover}
+              >
+                <ModeLayerContext value={discover}>
+                  <Suspense fallback={null}>
+                    <Discover active={discover} />
+                  </Suspense>
+                </ModeLayerContext>
+              </div>
+            )}
           </div>
-          <ChatPanel />
+          {/* Hidden in Discover but kept mounted, so it comes back as it was, without sliding. */}
+          <div className={discover ? "hidden" : "contents"} inert={discover}>
+            <ChatPanel />
+          </div>
         </div>
         <SearchPalette />
         <VoiceTaskModal />
@@ -231,9 +273,10 @@ const routeTree = rootRoute.addChildren([
   statsRoute,
 ]);
 
-// Top-level view changes wipe in (route-transition.ts). Gated on View Transition types: without
-// them the router would run an untyped crossfade on every navigation instead. Navigations into or
-// out of Settings skip the wipe: the shutter animates those.
+// Top-level view changes wipe in (route-transition.ts), switching between Work and Discover
+// included. Gated on View Transition types: without them the router would run an untyped crossfade
+// on every navigation instead. Navigations into or out of Settings skip the wipe: the shutter
+// animates those.
 export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
@@ -247,6 +290,10 @@ export const router = createRouter({
                 fromLocation?.pathname,
                 toLocation.pathname,
                 prefersReducedMotion(),
+                {
+                  fromDiscover: isDiscoverSearch(fromLocation?.search),
+                  toDiscover: isDiscoverSearch(toLocation.search),
+                },
               ),
       }
     : false,
@@ -254,7 +301,7 @@ export const router = createRouter({
 
 // Remember where each task entry was opened from, so leaving the window lands there.
 router.subscribe("onResolved", ({ fromLocation, toLocation }) => {
-  recordWindowOrigin(fromLocation?.pathname, toLocation);
+  recordWindowOrigin(fromLocation, toLocation);
 });
 
 declare module "@tanstack/react-router" {

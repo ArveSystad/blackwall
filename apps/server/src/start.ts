@@ -15,6 +15,7 @@ import {
   createOpencodeAdapter,
   createDefaultStages,
   createDeliverer,
+  createExplorationService,
   createGitService,
   createKeyringSecretStore,
   createMemoryBackfill,
@@ -27,6 +28,7 @@ import {
   createSearch,
   createSettingsService,
   createSystemService,
+  repoChatScope,
   createTaskArtifacts,
   createVoiceCommandService,
   createProjectRuns,
@@ -361,10 +363,17 @@ export async function startBlackwall(config: BlackwallConfig): Promise<RunningBl
       backlogItems: repositories.backlogItems,
       memories: repositories.memories,
       messages: repositories.chatMessages,
+      explorations: repositories.explorations,
+      explorationMessages: repositories.explorationMessages,
       modelFor,
       publish,
     });
     shutdown.onShutdown(() => chat.shutdown());
+    const explorations = createExplorationService({
+      explorations: repositories.explorations,
+      repos: repositories.repos,
+      chat,
+    });
     const backlog: BacklogRouteOptions = {
       backlogItems: repositories.backlogItems,
       repos: repositories.repos,
@@ -393,7 +402,10 @@ export async function startBlackwall(config: BlackwallConfig): Promise<RunningBl
       // No issue comment, like the task view's unticked default.
       approvePlan: (taskId) =>
         pipeline.respond(taskId, { gate: "plan-approval", decision: "approve" }),
-      sendChat: chat.send,
+      sendChat: (repoId, text, taskId) => chat.send(repoChatScope(repoId, taskId), text),
+      explorations: repositories.explorations,
+      sendExplorationChat: (explorationId, text) =>
+        chat.send({ kind: "exploration", explorationId }, text),
       backlogItems: repositories.backlogItems,
       memories: repositories.memories,
       runner: settings,
@@ -483,6 +495,7 @@ export async function startBlackwall(config: BlackwallConfig): Promise<RunningBl
         backfill: memoryBackfill,
       },
       chat,
+      explorations,
       quota,
       clis: () => clis,
       data,

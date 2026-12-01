@@ -1,6 +1,5 @@
 import { SEVERITIES, type DiffCommentInput, type Severity, type Task } from "@blackwall/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { Tabs } from "radix-ui";
 import { useEffect, useState, type ReactNode } from "react";
 import { ApiError, commentOnDiff } from "../api";
@@ -33,6 +32,7 @@ import { draftStamp, useDraft, type DraftCodec } from "../drafts";
 import { uiStageIndex } from "../inbox";
 import { isPlainKey, isTypingTarget, useWindowKeydown } from "../keyboard";
 import { cn } from "../lib/utils";
+import { useLayerNavigate } from "../mode-layer";
 import { queryKeys, taskQuery, taskWorktreeQuery } from "../query";
 import {
   TAB_LABELS,
@@ -418,10 +418,13 @@ function TaskScreen({ task }: { task: Task }) {
   );
 }
 
-/** Returns to the inbox once the task is deleted, here or anywhere else. */
+/**
+ * Returns to the inbox once the task is deleted, here or anywhere else. Under Discover the Work
+ * route changes underneath and Discover stays on screen.
+ */
 function useLeaveWhenDeleted(taskId: string) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const navigate = useLayerNavigate();
   useEffect(() => {
     const key = JSON.stringify(queryKeys.task(taskId));
     return queryClient.getQueryCache().subscribe((event) => {

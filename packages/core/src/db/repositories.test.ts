@@ -447,6 +447,56 @@ describe("chat messages", () => {
   });
 });
 
+describe("explorations", () => {
+  it("lists newest-updated first and round-trips the scope", () => {
+    const a = r.explorations.insert({
+      title: "A",
+      repoIds: ["r1", "r2"],
+      updatedAt: new Date("2026-10-14T10:00:00.000Z"),
+    });
+    const b = r.explorations.insert({
+      title: "B",
+      repoIds: ["r2"],
+      updatedAt: new Date("2026-10-14T11:00:00.000Z"),
+    });
+    expect(r.explorations.list().map((e) => e.id)).toEqual([b.id, a.id]);
+    expect(r.explorations.get(a.id)).toMatchObject({ repoIds: ["r1", "r2"], unread: false });
+    const renamed = r.explorations.update(a.id, { title: "A2", repoIds: ["r2", "r1"] });
+    expect(renamed).toMatchObject({ title: "A2", repoIds: ["r2", "r1"] });
+    expect(renamed.updatedAt.getTime()).toBeGreaterThan(a.updatedAt.getTime());
+  });
+
+  it("sets unread without bumping updatedAt", () => {
+    const at = new Date("2026-10-14T10:00:00.000Z");
+    const e = r.explorations.insert({ title: "A", repoIds: ["r1"], updatedAt: at });
+    expect(r.explorations.setUnread(e.id, true)).toBe(true);
+    expect(r.explorations.get(e.id)).toMatchObject({ unread: true, updatedAt: at });
+    expect(r.explorations.setUnread(e.id, false)).toBe(true);
+    expect(r.explorations.get(e.id)?.unread).toBe(false);
+    expect(r.explorations.setUnread("missing", true)).toBe(false);
+  });
+
+  it("keeps exploration messages apart from repo chats and cascades on delete", () => {
+    const repo = r.repos.create({ path: "/code/app", name: "app" });
+    const e = r.explorations.insert({ title: "A", repoIds: [repo.id] });
+    r.explorationMessages.insert({ id: "m1", explorationId: e.id, role: "user", text: "Hi" });
+    r.explorationMessages.insert({
+      id: "m2",
+      explorationId: e.id,
+      role: "assistant",
+      text: "Hello",
+      sessionId: "s1",
+      cli: "claude",
+    });
+    expect(r.explorationMessages.list(e.id).map((m) => m.id)).toEqual(["m1", "m2"]);
+    expect(r.explorationMessages.latestSession(e.id)).toEqual({ sessionId: "s1", cli: "claude" });
+    expect(r.chatMessages.list(repo.id, null)).toEqual([]);
+    r.explorations.delete(e.id);
+    expect(r.explorations.get(e.id)).toBeUndefined();
+    expect(r.explorationMessages.list(e.id)).toEqual([]);
+  });
+});
+
 describe("agents and tags", () => {
   it("round-trips agents with JSON fields", () => {
     const agent = r.agents.create({

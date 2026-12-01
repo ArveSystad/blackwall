@@ -7,8 +7,10 @@ import {
   type Repo,
   type Task,
 } from "@blackwall/shared";
+import { useRouterState } from "@tanstack/react-router";
 import { useSyncExternalStore } from "react";
 import { messageRoute } from "./components/task/actions";
+import { isDiscoverSearch } from "./discover";
 import { isModKey, isPlainKey, isTypingTarget, useWindowKeydown } from "./keyboard";
 import { CLI_NAMES } from "./settings-forms";
 import { canStop } from "./task-view";
@@ -300,14 +302,18 @@ export function useViewportWidth(): number {
   );
 }
 
-/** The global `C` shortcut. Register once at app level so it works on every route. */
+/**
+ * The global `C` shortcut. Register once at app level so it works on every route; it does
+ * nothing in Discover, where the side chat is hidden.
+ */
 export function useChatHotkey(): void {
+  const discover = useRouterState({ select: (s) => isDiscoverSearch(s.location.search) });
   useWindowKeydown((event) => {
     if (event.repeat || !isPlainKey(event) || isTypingTarget(event.target)) return;
     if (event.key.toLowerCase() !== "c") return;
     event.preventDefault();
     toggleChat();
-  });
+  }, !discover);
 }
 
 /** Whether `text` is the clear command. */
@@ -519,17 +525,23 @@ export function freshIds<T extends { id: string }>(
 
 /**
  * The `create-task` card "Turn into task" adds to an assistant reply: the reply's first line,
- * without a heading marker, as title and the whole reply as description. Null for a blank reply.
+ * without a heading marker, as title and the whole reply as description. In an exploration
+ * (`scopeRepoIds`, home first) it goes to home and reads the other repos in scope. Null for a
+ * blank reply.
  */
 export function turnIntoTaskProposal(
   message: ChatMessage,
+  scopeRepoIds?: readonly string[],
 ): Extract<ChatActionProposal, { kind: "create-task" }> | null {
   const description = message.text.trim();
   if (!description) return null;
   const firstLine = description.split("\n").find((line) => line.trim() !== "") ?? "";
   const line = firstLine.replace(/^\s*#{1,6}\s+/, "").trim();
   const capped = line.length > MAX_TITLE_CHARS ? `${line.slice(0, MAX_TITLE_CHARS - 1)}…` : line;
-  return { kind: "create-task", title: capped || "Untitled task", description };
+  const proposal = { kind: "create-task" as const, title: capped || "Untitled task", description };
+  const [home, ...others] = scopeRepoIds ?? [];
+  if (home === undefined) return proposal;
+  return { ...proposal, repoId: home, ...(others.length > 0 ? { referenceRepoIds: others } : {}) };
 }
 
 /** Whether "Turn into task" shows: a non-blank reply without a card for the same text yet. */

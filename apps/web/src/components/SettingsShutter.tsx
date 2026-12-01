@@ -1,6 +1,7 @@
 import { useBlocker, useRouterState, type ShouldBlockFn } from "@tanstack/react-router";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isEscapeToLeave } from "../keyboard";
+import { useModeLayerActive } from "../mode-layer";
 import { prefersReducedMotion } from "../reduced-motion";
 import { Settings } from "../settings-chunk";
 import {
@@ -31,6 +32,8 @@ interface PendingOpen {
  * section switches never slide.
  */
 export function SettingsShutter() {
+  // Its Escape goes quiet while Discover shows over the Work layer.
+  const layerActive = useModeLayerActive();
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [state, setState] = useState<ShutterState>(() => ({
     presence: initialShutterPresence(pathname),
@@ -118,7 +121,7 @@ export function SettingsShutter() {
   // Esc while sliding down: the URL is still the old page, whose own Esc must not fire, so this
   // listens in the capture phase and claims the key.
   useEffect(() => {
-    if (presence !== "opening") return;
+    if (presence !== "opening" || !layerActive) return;
     function onKeyDown(event: KeyboardEvent) {
       if (!pending.current || !isEscapeToLeave(event) || document.querySelector("[role=dialog]")) {
         return;
@@ -128,7 +131,7 @@ export function SettingsShutter() {
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [presence, cancelOpen]);
+  }, [presence, cancelOpen, layerActive]);
 
   const settle = useCallback(() => {
     const current = latest.current;

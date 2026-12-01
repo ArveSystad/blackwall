@@ -107,8 +107,11 @@ export function voiceRoutes({ voice, commands, downloads }: VoiceRouteOptions): 
     routes.post("/commands", async (c) => {
       const input = voiceCommandInputSchema.safeParse(await readJson(c));
       if (!input.success) return badRequest(c, input.error.issues);
-      const { repoId, text, clientId, taskId } = input.data;
-      return c.json<VoiceState>(commands.command(repoId, text, { clientId, taskId }), 202);
+      const { repoId, text, clientId, taskId, discover, explorationId } = input.data;
+      return c.json<VoiceState>(
+        commands.command(repoId, text, { clientId, taskId, discover, explorationId }),
+        202,
+      );
     });
 
     /** The draft's form creates its task; 409 when it was already created or closed. */

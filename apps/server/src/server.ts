@@ -1,6 +1,7 @@
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
+import type { ExplorationRouteService } from "./explorations.js";
 import type {
   AgentService,
   ChatService,
@@ -52,6 +53,7 @@ export interface StartOptions {
   backlog?: BacklogRouteOptions;
   memories?: MemoryRouteStores;
   chat?: Pick<ChatService, "get" | "send" | "markApplied" | "addAction">;
+  explorations?: ExplorationRouteService;
   quota?: Pick<QuotaTracker, "state">;
   clis?: () => Promise<CliStatus[]>;
   data?: Pick<DataService, "export" | "import" | "preview">;
@@ -90,6 +92,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     ...(options.backlog ? { backlog: options.backlog } : {}),
     ...(options.memories ? { memories: options.memories } : {}),
     ...(options.chat ? { chat: options.chat } : {}),
+    ...(options.explorations ? { explorations: options.explorations } : {}),
     ...(options.quota ? { quota: options.quota } : {}),
     ...(options.clis ? { clis: options.clis } : {}),
     ...(options.data ? { data: options.data } : {}),

@@ -11,6 +11,7 @@ import {
   backlogItemViewSchema,
   branchDiffSchema,
   chatStateSchema,
+  explorationSchema,
   cliCheckResultSchema,
   cliStatusSchema,
   compactResultSchema,
@@ -84,6 +85,9 @@ import {
   type PullRequestRefresh,
   type ChatActionProposal,
   type ChatState,
+  type Exploration,
+  type ExplorationPatch,
+  type NewExplorationInput,
   type CliStatus,
   type CompactResult,
   type ConnectionInput,
@@ -817,11 +821,19 @@ export function getVoiceState(): Promise<VoiceState> {
   return request("/api/voice", voiceStateSchema);
 }
 
-/** Runs a transcript as a command on the repo; answers 409 while the last one still runs. */
+/**
+ * Runs a transcript as a command on the repo; answers 409 while the last one still runs.
+ * `taskId` is the task open in this tab; `discover` says the tab is in Discover, with
+ * `explorationId` open there.
+ */
 export function sendVoiceCommand(
   repoId: string,
   text: string,
-  context: { taskId?: string | undefined } = {},
+  context: {
+    taskId?: string | undefined;
+    discover?: boolean | undefined;
+    explorationId?: string | undefined;
+  } = {},
 ): Promise<VoiceState> {
   return request("/api/voice/commands", voiceStateSchema, {
     method: "POST",
@@ -830,6 +842,8 @@ export function sendVoiceCommand(
       text,
       clientId: VOICE_CLIENT_ID,
       ...(context.taskId ? { taskId: context.taskId } : {}),
+      ...(context.discover ? { discover: true } : {}),
+      ...(context.explorationId ? { explorationId: context.explorationId } : {}),
     },
   });
 }
@@ -847,57 +861,80 @@ export function clearVoiceDraft(id: string): Promise<void> {
   return requestEmpty(at("/api/voice/draft", id), { method: "DELETE" });
 }
 
-/** The repo's chat, or the task's own when `taskId` is set. */
-const chatPath = (repoId: string, taskId?: string) =>
-  taskId
-    ? `${at(`${at("/api/repos", repoId)}/tasks`, taskId)}/chat`
-    : `${at("/api/repos", repoId)}/chat`;
+/** Which conversation: the repo's chat, a task's own (`taskId`), or a Discover exploration's. */
+export type ChatTarget =
+  { repoId: string; taskId?: string | undefined } | { explorationId: string };
 
-/**
- * The repo's chat, or the task's own conversation when `taskId` is set;
- * `busy` and `activity` are live only.
- */
-export function getChat(repoId: string, taskId?: string): Promise<ChatState> {
-  return request(chatPath(repoId, taskId), chatStateSchema);
+/** The conversation's path. */
+export function chatPath(target: ChatTarget): string {
+  if ("explorationId" in target) return `${at("/api/explorations", target.explorationId)}/chat`;
+  return target.taskId
+    ? `${at(`${at("/api/repos", target.repoId)}/tasks`, target.taskId)}/chat`
+    : `${at("/api/repos", target.repoId)}/chat`;
+}
+
+/** A conversation; `busy` and `activity` are live only. */
+export function getChat(target: ChatTarget): Promise<ChatState> {
+  return request(chatPath(target), chatStateSchema);
 }
 
 /**
- * Sends a chat message to the repo's chat, or to the task's own conversation
- * when `taskId` is set; the answer arrives as `chat.upserted`. `/clear` starts
- * that conversation over; any other text answers 409 while it still answers.
+ * Sends a message to a conversation; the answer arrives as `chat.upserted`.
+ * `/clear` starts that conversation over; any other text answers 409 while it
+ * still answers.
  */
-export function sendChat(repoId: string, text: string, taskId?: string): Promise<ChatState> {
-  return request(chatPath(repoId, taskId), chatStateSchema, {
+export function sendChat(target: ChatTarget, text: string): Promise<ChatState> {
+  return request(chatPath(target), chatStateSchema, {
     method: "POST",
     body: { text },
   });
 }
 
 /** Records that a proposed action was applied, so its card stays done; 404 once the chat is cleared. */
-export function markChatActionApplied(
-  repoId: string,
-  actionId: string,
-  taskId?: string,
-): Promise<ChatState> {
-  return request(
-    `${at(`${chatPath(repoId, taskId)}/actions`, actionId)}/applied`,
-    chatStateSchema,
-    { method: "POST" },
-  );
+export function markChatActionApplied(target: ChatTarget, actionId: string): Promise<ChatState> {
+  return request(`${at(`${chatPath(target)}/actions`, actionId)}/applied`, chatStateSchema, {
+    method: "POST",
+  });
 }
 
 /** Adds an action to an assistant message, e.g. to turn a reply into a task; 404 once the chat is cleared. */
 export function addChatAction(
-  repoId: string,
+  target: ChatTarget,
   messageId: string,
   proposal: ChatActionProposal,
-  taskId?: string,
 ): Promise<ChatState> {
-  return request(
-    `${at(`${chatPath(repoId, taskId)}/messages`, messageId)}/actions`,
-    chatStateSchema,
-    { method: "POST", body: proposal },
-  );
+  return request(`${at(`${chatPath(target)}/messages`, messageId)}/actions`, chatStateSchema, {
+    method: "POST",
+    body: proposal,
+  });
+}
+
+/** Discover's explorations, newest-updated first. */
+export function listExplorations(): Promise<Exploration[]> {
+  return request("/api/explorations", explorationSchema.array());
+}
+
+/** Starts an exploration; with `message`, sends it as the first (404 for an unknown repo). */
+export function createExploration(input: NewExplorationInput): Promise<Exploration> {
+  return request("/api/explorations", explorationSchema, { method: "POST", body: input });
+}
+
+/** Renames an exploration or changes its scope. */
+export function updateExploration(id: string, patch: ExplorationPatch): Promise<Exploration> {
+  return request(at("/api/explorations", id), explorationSchema, {
+    method: "PATCH",
+    body: patch,
+  });
+}
+
+/** The user has seen the exploration's latest reply. */
+export function markExplorationRead(id: string): Promise<void> {
+  return requestEmpty(`${at("/api/explorations", id)}/read`, { method: "POST" });
+}
+
+/** Deletes an exploration, ending its running answer. */
+export function deleteExploration(id: string): Promise<void> {
+  return requestEmpty(at("/api/explorations", id), { method: "DELETE" });
 }
 
 /** Sets the manual order; `ids` must list every item of the repo once. */

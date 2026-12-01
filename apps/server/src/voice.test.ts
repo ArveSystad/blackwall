@@ -253,6 +253,18 @@ describe("voice routes", () => {
     });
   });
 
+  it("forwards Discover and its open exploration", async () => {
+    const res = await request("/commands", {
+      method: "POST",
+      json: { repoId: "r1", text: "ask it", discover: true, explorationId: "e1" },
+    });
+    expect(res.status).toBe(202);
+    expect(commands.command).toHaveBeenCalledWith("r1", "ask it", {
+      discover: true,
+      explorationId: "e1",
+    });
+  });
+
   it("refuses an empty command, an unknown repo and a command while busy", async () => {
     const post = (json: unknown) => request("/commands", { method: "POST", json });
     expect((await post({ repoId: "r1", text: "  " })).status).toBe(400);

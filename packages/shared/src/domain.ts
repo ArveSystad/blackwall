@@ -2979,7 +2979,9 @@ export type MemoryBackfillStatus = z.infer<typeof memoryBackfillStatusSchema>;
  * questions; `stop-task` and `resume-task` stop or resume a task, the latter
  * with optional guidance for the steps that failed or stopped;
  * `update-repo-env` sets or unsets some of any registered repo's variables
- * for one CLI (offered only in the repo chat). A plain union on `kind`, so its
+ * for one CLI (offered only in the repo chat). In an exploration, `create-task`
+ * may name the scope repo it belongs in (`repoId`) and other scope repos it
+ * reads (`referenceRepoIds`); repo and task chats drop both. A plain union on `kind`, so its
  * JSON Schema is an `anyOf`, which every CLI's structured output accepts.
  */
 export const chatActionProposalSchema = z.union([
@@ -2988,6 +2990,10 @@ export const chatActionProposalSchema = z.union([
       kind: z.literal("create-task"),
       title: z.string().trim().min(1).max(MAX_TITLE_CHARS),
       description: z.string().trim().min(1),
+      /** Explorations only: the scope repo the item goes in; home when absent. */
+      repoId: z.string().min(1).optional(),
+      /** Explorations only: other scope repos the task may read. */
+      referenceRepoIds: z.array(z.string().min(1)).optional(),
     })
     .strict(),
   z
@@ -3058,13 +3064,16 @@ export const chatMessageSchema = z.object({
 export type ChatMessage = z.infer<typeof chatMessageSchema>;
 
 /**
- * A chat conversation, stored per repo or per task; `busy`, `activity` and
- * `draft` are live only.
+ * A chat conversation, stored per repo, per task or per exploration; `busy`,
+ * `activity` and `draft` are live only.
  */
 export const chatStateSchema = z.object({
+  /** The repo's or task's repo; for an exploration, its home repo when loaded. */
   repoId: id,
   /** null: the repo's chat; set: that task's own conversation. */
   taskId: id.nullable(),
+  /** Set: an exploration's conversation (`taskId` is then null). */
+  explorationId: id.nullable(),
   /** True while the agent answers. */
   busy: z.boolean(),
   /** What the agent is doing right now (e.g. `Grep · useTheme`); null when idle or unknown. */
@@ -3090,6 +3099,48 @@ export const chatSendInputSchema = z.object({
   text: z.string().trim().min(1),
 });
 export type ChatSendInput = z.infer<typeof chatSendInputSchema>;
+
+// ---------------------------------------------------------------------------
+// Discover: explorations
+// ---------------------------------------------------------------------------
+
+/** The title an exploration has until its first message names it. */
+export const DEFAULT_EXPLORATION_TITLE = "New exploration";
+
+const explorationTitle = name.max(MAX_TITLE_CHARS);
+/** Repo ids in pick order; the first is home. */
+const explorationRepoIds = z.array(id).min(1);
+
+/**
+ * A Discover conversation about a set of repos, kept for later. `busy` is
+ * live (the chat answers); `unread` is set when a reply or error lands and
+ * cleared when the user opens it.
+ */
+export const explorationSchema = z.object({
+  id,
+  title: explorationTitle,
+  repoIds: explorationRepoIds,
+  busy: z.boolean(),
+  unread: z.boolean(),
+  createdAt: timestamp,
+  updatedAt: timestamp,
+});
+export type Exploration = z.infer<typeof explorationSchema>;
+
+/** `POST /api/explorations` body; with `message`, that message is sent as the first. */
+export const newExplorationInputSchema = z.object({
+  repoIds: explorationRepoIds,
+  title: explorationTitle.optional(),
+  message: z.string().trim().min(1).optional(),
+});
+export type NewExplorationInput = z.infer<typeof newExplorationInputSchema>;
+
+/** `PATCH /api/explorations/:id` body. */
+export const explorationPatchSchema = z.object({
+  title: explorationTitle.optional(),
+  repoIds: explorationRepoIds.optional(),
+});
+export type ExplorationPatch = z.infer<typeof explorationPatchSchema>;
 
 /** Whether an agent CLI is installed, detected at startup via `<cli> --version`. */
 export const cliStatusSchema = z.object({
@@ -3450,5 +3501,9 @@ export const voiceCommandInputSchema = z.object({
   clientId: z.string().min(1).max(100).optional(),
   /** The task open in the sending tab, which task tools act on. */
   taskId: z.string().min(1).optional(),
+  /** The sending tab is in Discover. */
+  discover: z.boolean().optional(),
+  /** The exploration open in the sending tab's Discover. */
+  explorationId: z.string().min(1).optional(),
 });
 export type VoiceCommandInput = z.infer<typeof voiceCommandInputSchema>;

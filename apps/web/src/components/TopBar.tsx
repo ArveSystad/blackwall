@@ -11,7 +11,9 @@ import {
   useSelectedRepoId,
 } from "../selected-repo";
 import { isSettingsPath } from "../settings-shutter";
+import { isDiscoverSearch } from "../discover";
 import { ChatToggle } from "./ChatToggle";
+import { ModeSwitch } from "./ModeSwitch";
 import { BacklogIcon, CodeIcon, GearIcon, SearchIcon, StatsIcon } from "./icons";
 import { PendingPushDot } from "./PendingPushDot";
 import { PushToTalk } from "./PushToTalk";
@@ -50,6 +52,7 @@ export function TopBar() {
   const settings = useQuery(settingsQuery);
   const runner = useQuery({ ...backlogRunnerQuery(repo?.id ?? ""), enabled: !!repo });
   const inSettings = useRouterState({ select: (s) => isSettingsPath(s.location.pathname) });
+  const discover = useRouterState({ select: (s) => isDiscoverSearch(s.location.search) });
 
   const repoTasks = repo ? (tasks.data ?? []).filter((t) => t.repoId === repo.id) : [];
   const status =
@@ -74,9 +77,14 @@ export function TopBar() {
       <div className="flex h-full w-[352px] shrink-0 items-center pl-3.5">
         <WordmarkLink />
       </div>
+      <div className="flex shrink-0 items-center pl-5">
+        <ModeSwitch />
+      </div>
+      {/* Discover has its own scope per exploration; the Work repo picker steps aside. */}
       <div
         role="region"
         aria-label="Repo context"
+        hidden={discover}
         className="flex min-w-0 flex-1 items-center gap-3 pl-5"
       >
         <span className="label text-foreground">Repo</span>
@@ -134,6 +142,7 @@ export function TopBar() {
           <span className="min-w-0 flex-1 truncate text-foreground">Pick a repo to work in</span>
         )}
       </div>
+      {discover && <div className="flex-1" />}
       <div className="flex min-w-0 items-center gap-2 pr-3 pl-3">
         {/* At the widest the quota chip clips, never the buttons. */}
         <div className="flex min-w-0 items-center gap-2 overflow-hidden">
@@ -151,7 +160,7 @@ export function TopBar() {
           <SearchIcon />
         </Button>
         <PushToTalk className="shrink-0" />
-        <ChatToggle className="shrink-0" />
+        {!discover && <ChatToggle className="shrink-0" />}
         <ThemeToggle className="shrink-0" />
         <Button variant="ghost" size="icon" className={ACTIVE_ICON} asChild>
           <Link to="/stats" aria-label="Stats" title="Stats">

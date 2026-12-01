@@ -333,6 +333,9 @@ export const MERGE_TABLES = [
 ] as const;
 type MergeTable = (typeof MERGE_TABLES)[number];
 
+/** Tables an import leaves alone for now: Discover explorations stay on this machine. */
+export const UNMERGED_TABLES = ["explorations", "exploration_messages"] as const;
+
 const COUNT_KEYS: Record<MergeTable, DataImportTable> = {
   connections: "connections",
   agents: "agents",
@@ -559,7 +562,7 @@ function mergeAttached(sqlite: Sqlite, decisions: DataImportDecisions): MergeRes
   if (tableNames(sqlite, "src").join() !== tables.join()) {
     throw new InvalidDataArchiveError("the database has other tables than this build");
   }
-  const known = new Set<string>([...MERGE_TABLES, "settings"]);
+  const known = new Set<string>([...MERGE_TABLES, ...UNMERGED_TABLES, "settings"]);
   const unknown = tables.filter((t) => !known.has(t));
   if (unknown.length > 0) {
     throw new InvalidDataArchiveError(`this build cannot merge ${unknown.join(", ")}`);

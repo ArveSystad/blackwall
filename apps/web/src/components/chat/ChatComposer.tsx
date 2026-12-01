@@ -1,7 +1,8 @@
 import type { Task } from "@blackwall/shared";
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react";
 import { canSendChat, composerRoute, composerShortcut, type ComposerRoute } from "../../chat";
 import { modKeyLabel } from "../../keyboard";
+import { cn } from "../../lib/utils";
 import { answerGate, messageRoute, resume } from "../task/actions";
 import { useTaskAction } from "../task/use-task-action";
 import { Button } from "../ui/button";
@@ -22,6 +23,8 @@ export function ChatComposer({
   focusTask,
   before,
   textareaRef,
+  disabledReason,
+  className,
 }: {
   conversation: ChatConversation;
   inputId: string;
@@ -35,16 +38,27 @@ export function ChatComposer({
   /** A strip above the form. */
   before?: ReactNode;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  /** Why nothing can be sent right now; Send is then aria-disabled and ⌘↵ does nothing. */
+  disabledReason?: string | null | undefined;
+  className?: string;
 }) {
-  const { chat, draft, setDraft, clearDraft, busy, sending, sendError, setSendError, sendDraft } =
+  const { ready, draft, setDraft, clearDraft, busy, sending, sendError, setSendError } =
     conversation;
+  const reasonId = useId();
+  const blocked = Boolean(disabledReason);
+  const sendDraft = () => (blocked ? Promise.resolve() : conversation.sendDraft());
   const ownTextarea = useRef<HTMLTextAreaElement>(null);
   const textarea = textareaRef ?? ownTextarea;
   const directButton = useRef<HTMLButtonElement>(null);
   const direct = composerRoute(focusTask);
 
   return (
-    <div className="flex flex-none flex-col gap-1.5 border-t border-border px-4 pt-2.5 pb-3">
+    <div
+      className={cn(
+        "flex flex-none flex-col gap-1.5 border-t border-border px-4 pt-2.5 pb-3",
+        className,
+      )}
+    >
       {before}
       <form
         className="bw-chamfer bw-chamfer-focus-within flex flex-col gap-1.5 bg-card p-1.5 [--bw-chamfer-line:var(--border-strong)]"
@@ -62,6 +76,7 @@ export function ChatComposer({
           rows={rows}
           value={draft}
           placeholder={busy ? "Answering… type /clear to stop and start over" : placeholder}
+          aria-describedby={blocked ? reasonId : undefined}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
             const shortcut = composerShortcut(event.nativeEvent);
@@ -94,12 +109,20 @@ export function ChatComposer({
             size="sm"
             variant="primary"
             type="submit"
-            disabled={!canSendChat(draft, busy) || sending || chat.isPending}
+            disabled={!blocked && (!canSendChat(draft, busy) || sending || !ready)}
+            aria-disabled={blocked ? true : undefined}
+            aria-describedby={blocked ? reasonId : undefined}
+            className={cn(blocked && "cursor-not-allowed opacity-50")}
           >
             Send
           </Button>
         </div>
       </form>
+      {blocked && (
+        <p id={reasonId} className="m-0 text-meta text-muted-foreground">
+          {disabledReason}
+        </p>
+      )}
       {sendError && <ErrorText>{sendError}</ErrorText>}
     </div>
   );

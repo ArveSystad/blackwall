@@ -42,7 +42,7 @@ export function TaskChatPane({ task }: { task: Task }) {
 
 function TaskChannel({ repo, task }: { repo: RepoView; task: Task }) {
   const { open } = useTaskChatLayout();
-  const conversation = useChatConversation(repo, task.id);
+  const conversation = useChatConversation({ kind: "repo", repoId: repo.id, taskId: task.id });
   const textarea = useRef<HTMLTextAreaElement>(null);
   const { messages, count, canClear, sending, clear } = conversation;
   const latest = open ? undefined : messages?.findLast((m) => m.role === "assistant");

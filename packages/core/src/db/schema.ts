@@ -340,6 +340,45 @@ export const chatMessages = sqliteTable(
   (t) => [index("chat_messages_repo_idx").on(t.repoId, t.taskId, t.createdAt)],
 );
 
+/** A Discover conversation across a set of repos; the first repo is home. */
+export const explorations = sqliteTable("explorations", {
+  id: id(),
+  title: text("title").notNull(),
+  /** Repo ids in scope, in pick order; the first is home. */
+  repoIds: text("repo_ids", { mode: "json" })
+    .$type<string[]>()
+    .notNull()
+    .default(sql`'[]'`),
+  /** A reply (or error) finished that the user has not looked at yet. */
+  unread: integer("unread", { mode: "boolean" }).notNull().default(false),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+});
+
+/** An exploration's conversation; oldest first. */
+export const explorationMessages = sqliteTable(
+  "exploration_messages",
+  {
+    id: id(),
+    explorationId: text("exploration_id")
+      .notNull()
+      .references(() => explorations.id, { onDelete: "cascade" }),
+    role: text("role", { enum: CHAT_ROLES }).notNull(),
+    text: text("text").notNull().default(""),
+    /** Proposed actions as clients see them, including `appliedAt`. */
+    actions: text("actions", { mode: "json" })
+      .$type<ChatAction[]>()
+      .notNull()
+      .default(sql`'[]'`),
+    /** Assistant turns: the CLI session the turn ended on, used for `--resume`. */
+    sessionId: text("session_id"),
+    /** The CLI that session belongs to. */
+    cli: text("cli", { enum: AGENT_CLIS }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("exploration_messages_exploration_idx").on(t.explorationId, t.createdAt)],
+);
+
 export const runs = sqliteTable(
   "runs",
   {
@@ -510,6 +549,8 @@ export type NewAgent = typeof agents.$inferInsert;
 export type NewTask = typeof tasks.$inferInsert;
 export type NewBacklogItem = typeof backlogItems.$inferInsert;
 export type NewChatMessage = typeof chatMessages.$inferInsert;
+export type NewExploration = typeof explorations.$inferInsert;
+export type NewExplorationMessage = typeof explorationMessages.$inferInsert;
 export type NewRun = typeof runs.$inferInsert;
 export type NewStep = typeof steps.$inferInsert;
 export type NewFinding = typeof findings.$inferInsert;

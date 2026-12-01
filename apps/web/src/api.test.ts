@@ -171,6 +171,17 @@ describe("request bodies", () => {
         taskId: "t1",
       }),
     );
+
+    await sendVoiceCommand("r1", "ask it", { discover: true, explorationId: "e1" });
+    expect(fetch.mock.calls[2]![1]?.body).toBe(
+      JSON.stringify({
+        repoId: "r1",
+        text: "ask it",
+        clientId: VOICE_CLIENT_ID,
+        discover: true,
+        explorationId: "e1",
+      }),
+    );
   });
 
   const memory = {

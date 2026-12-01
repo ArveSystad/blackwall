@@ -55,6 +55,10 @@ export interface VoiceCommandServiceOptions {
   approvePlan: VoiceToolContext["approvePlan"];
   /** Sends a chat message to a repo's chat, or a task's conversation. */
   sendChat: VoiceToolContext["sendChat"];
+  /** Discover's explorations; without them no exploration is ever open. */
+  explorations?: VoiceToolContext["explorations"];
+  /** Sends a message to an exploration's conversation. */
+  sendExplorationChat?: VoiceToolContext["sendExplorationChat"];
   backlogItems: Pick<Repositories["backlogItems"], "list">;
   /** The repo's memories; those relevant to the transcript (and the focused task) reach the prompt. */
   memories: Pick<Repositories["memories"], "relevant">;
@@ -79,12 +83,25 @@ export interface VoiceTurnAccess {
   repoId: string;
   /** The task open in the tab that sent the command. */
   focusTaskId: string | null;
+  /** The sending tab is in Discover. */
+  discover: boolean;
+  /** The exploration open in the sending tab's Discover. */
+  focusExplorationId: string | null;
 }
 
 /** What a live turn token is bound to. */
 interface TurnBinding {
   repoId: string;
   focusTaskId: string | null;
+  discover: boolean;
+  focusExplorationId: string | null;
+}
+
+/** Where a voice command came from: the task or exploration open in the sending tab. */
+interface TurnFocus {
+  task: Task | null;
+  discover: boolean;
+  exploration: { id: string; title: string } | null;
 }
 
 const IDLE: VoiceState = {
@@ -118,6 +135,10 @@ export function createVoiceCommandService({
   answerQuestion,
   approvePlan,
   sendChat,
+  explorations = { get: () => undefined },
+  sendExplorationChat = (explorationId) => {
+    throw new Error(`Exploration ${explorationId} not found`);
+  },
   backlogItems,
   memories,
   runner,
@@ -177,16 +198,25 @@ export function createVoiceCommandService({
     }
   }
 
-  function toolContext({ repoId, focusTaskId }: TurnBinding): VoiceToolContext {
+  function toolContext({
+    repoId,
+    focusTaskId,
+    discover,
+    focusExplorationId,
+  }: TurnBinding): VoiceToolContext {
     return {
       repoId,
       focusTaskId,
+      discover,
+      focusExplorationId,
       repos,
       tasks,
       questions,
       answerQuestion,
       approvePlan,
       sendChat,
+      explorations,
+      sendExplorationChat,
       pushAction: (action) =>
         void update({
           actions: [...state.actions, { ...action, id: randomUUID() } as VoiceUiAction],
@@ -220,13 +250,22 @@ export function createVoiceCommandService({
     };
   }
 
-  async function runTurn(repo: Repo, text: string, focus: Task | null): Promise<void> {
+  async function runTurn(
+    repo: Repo,
+    text: string,
+    { task: focus, discover, exploration }: TurnFocus,
+  ): Promise<void> {
     const turn = generation;
     const current = () => generation === turn;
     const turnController = new AbortController();
     controller = turnController;
     const token = randomBytes(32).toString("base64url");
-    tokens.set(token, { repoId: repo.id, focusTaskId: focus?.id ?? null });
+    tokens.set(token, {
+      repoId: repo.id,
+      focusTaskId: focus?.id ?? null,
+      discover,
+      focusExplorationId: exploration?.id ?? null,
+    });
     const cli = repo.defaultCli;
     /** Set when the CLI reported its usage limit; matters only if the run then fails. */
     let rateLimit: { resetsAt?: string } | undefined;
@@ -256,6 +295,8 @@ export function createVoiceCommandService({
           gate: t.gate,
         })),
         memories: memories.relevant(repo.id, [text, focus?.title].filter(Boolean).join(" ")),
+        discover,
+        exploration: exploration ? { title: exploration.title } : null,
       });
       const model = modelFor(cli);
       const env = cliEnvFor(repo, cli);
@@ -325,18 +366,31 @@ export function createVoiceCommandService({
      * {@link RepoNotFoundError} for an unknown repo. `context.taskId` is the
      * task open in the sending tab, kept when it exists and is not archived,
      * in any repo; `context.clientId` is the page load that applies the
-     * command's UI actions.
+     * command's UI actions. `context.discover` says the tab is in Discover,
+     * where chat goes to `context.explorationId`, kept when it exists.
      */
     command(
       repoId: string,
       text: string,
-      context: { clientId?: string | undefined; taskId?: string | undefined } = {},
+      context: {
+        clientId?: string | undefined;
+        taskId?: string | undefined;
+        discover?: boolean | undefined;
+        explorationId?: string | undefined;
+      } = {},
     ): VoiceState {
       if (state.busy) throw new VoiceBusyError();
       const repo = repos.get(repoId);
       if (!repo) throw new RepoNotFoundError(repoId);
       const task = context.taskId ? tasks.get(context.taskId) : undefined;
-      const focus = task && !task.archivedAt ? task : null;
+      const discover = context.discover === true;
+      const found =
+        discover && context.explorationId ? explorations.get(context.explorationId) : undefined;
+      const focus: TurnFocus = {
+        task: task && !task.archivedAt ? task : null,
+        discover,
+        exploration: found ? { id: found.id, title: found.title } : null,
+      };
       const next = update({
         busy: true,
         repoId,

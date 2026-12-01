@@ -55,6 +55,7 @@ import {
   useSeenPullRequests,
 } from "../my-pull-requests";
 import { myPullRequestQuery, myPullRequestsQuery, queryKeys } from "../query";
+import { useLayerNavigate } from "../mode-layer";
 import { groupByHost } from "../review-requests";
 import { errorMessage } from "../settings-forms";
 
@@ -304,7 +305,8 @@ function PullRequestBody({ detail, now }: { detail: MyPullRequestDetail; now: Da
  */
 function MergeFinish({ detail }: { detail: MyPullRequestDetail }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  // The merge can finish after a switch to Discover: then only the Work route underneath changes.
+  const navigate = useLayerNavigate();
   const withCredential = useWithCredential();
   const [ticked, setTicked] = useState(true);
   const [method, setMethod] = useState<MergeMethod>(detail.mergeMethods[0]!);

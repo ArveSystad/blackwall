@@ -62,16 +62,29 @@ function entryKey(location: OriginLocation): string | undefined {
 
 /**
  * Records where a task entry was opened from, the first time it resolves. Later resolves of the
- * same entry (Back/Forward) keep the original origin.
+ * same entry (Back/Forward) keep the original origin. A search-only change on the same task (a
+ * switch to Discover and back, an exploration link) inherits the origin of the entry it came
+ * from, so the task still closes to where it was opened from.
  */
 export function recordWindowOrigin(
-  fromPathname: string | undefined,
+  fromLocation: OriginLocation | undefined,
   toLocation: OriginLocation,
 ): void {
   if (!isTaskPath(toLocation.pathname)) return;
   const key = entryKey(toLocation);
   if (key === undefined || origins.has(key)) return;
-  origins.set(key, fromPathname === undefined ? null : windowOriginOfPath(fromPathname));
+  if (fromLocation === undefined) {
+    origins.set(key, null);
+    return;
+  }
+  if (fromLocation.pathname === toLocation.pathname) {
+    const fromKey = entryKey(fromLocation);
+    if (fromKey !== undefined && fromKey !== key) {
+      origins.set(key, origins.get(fromKey) ?? null);
+      return;
+    }
+  }
+  origins.set(key, windowOriginOfPath(fromLocation.pathname));
 }
 
 /** Where the entry with `key` was opened from, or null when unknown. */

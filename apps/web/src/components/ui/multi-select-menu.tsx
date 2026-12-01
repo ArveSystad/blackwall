@@ -26,6 +26,8 @@ export function MultiSelectMenu<T extends { id: string }>({
   optionText,
   renderOption,
   trailing,
+  lockedReason,
+  triggerText,
   placeholder,
   filterPlaceholder,
   className,
@@ -43,6 +45,10 @@ export function MultiSelectMenu<T extends { id: string }>({
   renderOption?: (option: T) => ReactNode;
   /** Detail after the row body, shown only in the open menu. */
   trailing?: (option: T) => ReactNode;
+  /** Why a row cannot be toggled now (shown in its trailing slot); null when it can. */
+  lockedReason?: (option: T) => string | null;
+  /** The trigger's text instead of the picks, e.g. when they show elsewhere. */
+  triggerText?: ReactNode;
   placeholder?: ReactNode;
   filterPlaceholder?: string;
   className?: string;
@@ -69,6 +75,7 @@ export function MultiSelectMenu<T extends { id: string }>({
   }, [activeId]);
 
   function toggle(option: T) {
+    if (lockedReason?.(option)) return;
     onChange(
       value.includes(option.id) ? value.filter((v) => v !== option.id) : [...value, option.id],
     );
@@ -103,11 +110,11 @@ export function MultiSelectMenu<T extends { id: string }>({
         id={id}
         // The label, then the trigger's own text (the picks).
         aria-labelledby={labelledBy && id ? `${labelledBy} ${id}` : labelledBy}
-        data-placeholder={summary === null ? "" : undefined}
+        data-placeholder={summary === null && triggerText === undefined ? "" : undefined}
         className={cn(selectTriggerClass, className)}
       >
         <span>
-          <span className="truncate">{summary ?? placeholder}</span>
+          <span className="truncate">{triggerText ?? summary ?? placeholder}</span>
         </span>
         <ChevronDownIcon size="sm" className="shrink-0 text-muted-foreground" />
       </PopoverPrimitive.Trigger>
@@ -154,13 +161,20 @@ export function MultiSelectMenu<T extends { id: string }>({
               )}
               {shown.map((option, i) => {
                 const picked = value.includes(option.id);
-                const extra = trailing?.(option);
+                const locked = lockedReason?.(option) ?? null;
+                const extra = locked ? (
+                  <span className="text-meta text-muted-foreground">{locked}</span>
+                ) : (
+                  trailing?.(option)
+                );
                 return (
                   <div
                     key={option.id}
                     id={`${listId}-${i}`}
                     role="option"
                     aria-selected={picked}
+                    aria-disabled={locked ? true : undefined}
+                    data-disabled={locked ? "" : undefined}
                     data-highlighted={i === index ? "" : undefined}
                     data-state={picked ? "checked" : "unchecked"}
                     className={selectItemClass}

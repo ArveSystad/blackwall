@@ -228,13 +228,27 @@ caret in every text field is cyan.
 
 ### Top bar
 
-- **What you see** (left to right): the wordmark in a 352px column; the `Repo` label and a repo
-  select ("No repo", or each repo with "N waiting"); "View backlog"; a status line such as "2 tasks
-  running · auto-start enabled"; the repo path in mono, or "Pick a repo to work in". On the right:
-  a muted "Quota · 14:05" chip while a CLI's quota is paused, then icon buttons for Search, Chat,
-  Theme, Stats and Settings.
-- **What you can do**: switch repo; open the backlog; search (Ctrl+K); toggle chat ("Open chat
-  (C)"); switch theme ("Switch to light theme (T)"); open Stats and Settings. Ctrl reads ⌘ on macOS.
+- **What you see** (left to right): the wordmark in a 352px column; the **mode switch**,
+  "Work | Discover"; the `Repo` label and a repo select ("No repo", or each repo with "N
+  waiting"); "View backlog"; a status line such as "2 tasks running · auto-start enabled"; the repo
+  path in mono, or "Pick a repo to work in". On the right: a muted "Quota · 14:05" chip while a
+  CLI's quota is paused, then icon buttons for Search, Chat, Theme, Stats and Settings. In
+  Discover the repo context and the Chat button step aside.
+- **Mode switch**: a segmented pair of links (`.seg` look, `nav` "Mode"; the active one is
+  `aria-current="page"` and snaps into place). Both sides carry small dots in both modes:
+  - **Work**: the pink needs-you dot (blinking like a needs-you badge) while any task needs you;
+    screen readers hear "Work, 1 need you".
+  - **Discover**: a pulsing `running` dot (cyan in dark, blue in light) while any exploration
+    answers ("Discover, answering"); otherwise a pink dot for a reply not looked at yet ("Discover,
+    1 new reply"). Answering wins over unread. The exploration open in Discover never counts as
+    unread while Discover shows.
+  - Under reduced motion both dots are static; the sr-only words still tell them apart.
+  - Switching wipes like any other top-level view change (none under reduced motion), focus stays
+    on the link, and a polite live region says "Discover" or "Work". Back and Forward step between
+    modes.
+- **What you can do**: switch between Work and Discover; switch repo; open the backlog; search
+  (Ctrl+K); toggle chat ("Open chat (C)"); switch theme ("Switch to light theme (T)"); open Stats
+  and Settings. Ctrl reads ⌘ on macOS.
 
 ### Inbox and TaskCard
 
@@ -417,6 +431,59 @@ A left nav with nine sections:
   green with glow, empty days are grey, and the labels read "Today", "Thu 8".
 - "Usage per day · last 10 days" and "Usage per repo", with tokens and cost.
 
+### Discover (`?mode=discover`)
+
+A second top-level mode beside Work, for exploring code, architecture and issues across several
+repos in conversation, with diagrams.
+
+- **An overlay, not a route**: Discover is a search param over whatever Work path is open
+  (`/tasks/abc?mode=discover&exploration=xyz`). Work and Discover are two layers in the same box;
+  the hidden one keeps its state, DOM and scroll, is invisible and `inert`, and its page hotkeys go
+  quiet. Switching always comes back to exactly what was left: the open task, panels, scroll and
+  drafts on one side, the open exploration on the other. Discover mounts the first time it opens.
+- **Background Work navigation never leaves Discover**: a navigation in the hidden Work layer that
+  fires without the user acting there (a task deleted elsewhere, a merge that finishes, data that
+  arrives) replaces the Work entry underneath and keeps Discover on screen. New data-driven Work
+  navigations must go through `useLayerNavigate`. Search results, voice commands that open a task
+  or the grid, and the Settings and Stats links are deliberate exits to Work.
+- **Layout**: a `main` named by an sr-only "Discover" heading, over the plain background (no grid).
+  On the left a 352px `nav` "Explorations": "New exploration" (`N`), then the explorations as
+  links, newest-updated first, the open one `aria-current`. Each row shows its title, the scope
+  repos in mono, and the same dots as the switch (pulsing while answering, else pink for a new
+  reply; the open row never shows the pink dot while Discover shows). On the right the open
+  exploration: a header, then the conversation in a centred reading column (about 880px), the busy
+  line and the composer.
+- **Header**: the title is an always-editable, borderless field ("Exploration title"): Enter or
+  leaving it saves a changed title, Escape puts the saved one back, and an empty title reverts.
+  Below it the **scope**: chips with home first (tagged `home`) and "Edit scope", a multi-select of
+  repos. The last repo is locked ("An exploration needs at least one repo"); unticking home makes
+  the next picked repo home. Then "Clear" and "Delete" (asks first).
+- **Start state** (no exploration open): the same header with a static "New exploration" heading
+  and the scope (it starts on Work's selected repo when usable, else empty), then "What do you
+  want to explore?" ("Ask about code, architecture or issues across the repos in scope. Ask for a
+  diagram to see it drawn."). With no repo in scope Send is `aria-disabled`, ⌘↵ does nothing and
+  "Pick at least one repo to start exploring." says why. The first send creates the exploration,
+  named after the message's first line.
+- **States**: the list and the view show "Pulling explorations…" while loading and "Could not load
+  explorations" with Retry on failure; an empty list reads "Nothing explored yet. Start with a
+  question."; an unknown or deleted exploration shows "Exploration not found" ("It may have been
+  deleted.") with a link to start a new one. With every scope repo removed the composer says "Add
+  a repo to keep exploring.".
+- **Errors stay next to what failed** and nothing typed is lost: a failed rename or scope change
+  reverts and says "Could not rename: …" / "Could not change the scope: …" under the header; a send
+  error shows under the composer with the draft kept ("A picked repo was removed. Edit the scope and
+  send again."); a failed delete keeps its dialog open with the error.
+- **Read**: a reply (or a failed turn) marks the exploration unread unless it was cleared or deleted
+  mid-answer; it counts as read once open in Discover while Discover shows.
+- **Focus**: the composer takes focus after the first send, "New exploration" (or `N`) and Delete.
+  Row clicks and mode switches never move focus.
+- **Diagrams** are the chat's SVG illustrations, capped at the reading column and 480px tall.
+- **Voice** in Discover goes into the open exploration (no side chat opens); on the start state it
+  asks you to type the first question.
+- **Hand-off**: the assistant may propose a backlog task in any repo in scope, reading the others;
+  "Turn into task" files it in home with the other scope repos as references.
+- Explorations stay on this machine: they are neither synced nor merged on data import yet.
+
 ### Search palette (Ctrl+K)
 
 A 640px dialog near the top with "Search tasks, backlog and repos". There is a scope switch, "All
@@ -436,8 +503,9 @@ repos" / "This repo", and results grouped Tasks, Backlog, Repos. Its states are 
 
 ## 4. Chat
 
-- **Panel**: a right-hand panel beside every page, never an overlay. Toggle it with the chat
-  button or `C`.
+- **Panel**: a right-hand panel beside every Work page, never an overlay. Toggle it with the chat
+  button or `C`. It is hidden in Discover (which is a conversation itself) and comes back as it was,
+  without sliding, on the way back to Work; `C` does nothing there.
   - Width 250–900px (default 380), remembered per browser. The main pane keeps at least 360px.
   - The left edge is a resize separator: an 8px hit area over a 1px line that turns **2px cyan** on
     hover, drag or focus. ←/→ step 16px.

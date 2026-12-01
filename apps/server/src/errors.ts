@@ -3,6 +3,7 @@ import {
   ChatActionNotFoundError,
   ChatMessageNotFoundError,
   ConnectionNotFoundError,
+  ExplorationNotFoundError,
   DataArchiveTooNewError,
   DataImportBusyError,
   DataImportDecisionsError,
@@ -72,6 +73,7 @@ export function errorResponse(error: unknown, c: Context) {
     error instanceof FindingNotFoundError ||
     error instanceof ChatActionNotFoundError ||
     error instanceof ChatMessageNotFoundError ||
+    error instanceof ExplorationNotFoundError ||
     error instanceof RepoFileNotFoundError
   ) {
     return c.json({ error: error.message }, 404);

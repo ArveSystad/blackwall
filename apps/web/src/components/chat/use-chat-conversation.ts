@@ -1,11 +1,11 @@
-import { CHAT_CLEAR_COMMAND, type ChatState, type RepoView } from "@blackwall/shared";
+import { CHAT_CLEAR_COMMAND, type ChatState, type Exploration } from "@blackwall/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, sendChat } from "../../api";
+import { ApiError, createExploration, sendChat, type ChatTarget } from "../../api";
 import { canSendChat, clearNeedsConfirm, freshIds, isClearCommand, needsCardId } from "../../chat";
 import { commonPrefixLength } from "../../chat-stream";
 import { useDraft } from "../../drafts";
-import { chatQuery, queryKeys, tasksQuery } from "../../query";
+import { chatKeyOf, chatQuery, queryKeys, tasksQuery } from "../../query";
 import { errorMessage } from "../../settings-forms";
 import { useChatFlavour } from "../use-chat-flavour";
 
@@ -28,22 +28,67 @@ export interface FadeState {
 
 export type ChatConversation = ReturnType<typeof useChatConversation>;
 
+/** The message a first send gets when a picked repo is gone. */
+export const REPO_REMOVED_MESSAGE = "A picked repo was removed. Edit the scope and send again.";
+
 /**
- * One chat's state, shared by the side panel's repo chat and a task page's task channel: the
- * conversation, its draft, sending and clearing, and the log's fade and follow state.
+ * Which conversation: a repo's chat (a task's own with `taskId`), a Discover exploration's, or the
+ * exploration the first send starts (`new-exploration`), which has no conversation yet.
  */
-export function useChatConversation(
-  repo: RepoView,
-  /** The task whose own conversation this is; undefined for the repo chat. */
-  taskId: string | undefined,
-) {
+export type ChatSubject =
+  | { kind: "repo"; repoId: string; taskId?: string | undefined }
+  | { kind: "exploration"; explorationId: string; repoIds: readonly string[] }
+  | {
+      kind: "new-exploration";
+      repoIds: readonly string[];
+      onCreated: (exploration: Exploration) => void;
+    };
+
+/** The conversation's API target; null before a new exploration exists. */
+export function chatTargetOf(subject: ChatSubject): ChatTarget | null {
+  switch (subject.kind) {
+    case "repo":
+      return { repoId: subject.repoId, taskId: subject.taskId };
+    case "exploration":
+      return { explorationId: subject.explorationId };
+    case "new-exploration":
+      return null;
+  }
+}
+
+/** The key the composer's draft is kept under. */
+export function chatDraftKey(subject: ChatSubject): string {
+  switch (subject.kind) {
+    case "repo":
+      return subject.taskId ? `task:${subject.taskId}:chat` : `repo:${subject.repoId}:chat`;
+    case "exploration":
+      return `exploration:${subject.explorationId}:chat`;
+    case "new-exploration":
+      return "discover:new:chat";
+  }
+}
+
+/**
+ * One chat's state, shared by the side panel's repo chat, a task page's task channel and
+ * Discover's explorations: the conversation, its draft, sending and clearing, and the log's fade
+ * and follow state.
+ */
+export function useChatConversation(subject: ChatSubject) {
   const queryClient = useQueryClient();
-  const chat = useQuery(chatQuery(repo.id, taskId));
+  const target = chatTargetOf(subject);
+  // A new exploration has nothing to load: the query stays off, under a key never written.
+  const chat = useQuery({
+    ...chatQuery(target ?? { explorationId: "" }),
+    enabled: target !== null,
+  });
   const tasks = useQuery(tasksQuery);
-  const repoTasks = (tasks.data ?? []).filter((t) => t.repoId === repo.id);
-  const [draft, setDraft, clearDraft] = useDraft(
-    taskId ? `task:${taskId}:chat` : `repo:${repo.id}:chat`,
-  );
+  /** The repo the conversation answers in: the repo's, or an exploration's home. */
+  const repoId = subject.kind === "repo" ? subject.repoId : (subject.repoIds[0] ?? "");
+  const taskId = subject.kind === "repo" ? subject.taskId : undefined;
+  const scopeRepoIds: readonly string[] =
+    subject.kind === "repo" ? [subject.repoId] : subject.repoIds;
+  const repoTasks = (tasks.data ?? []).filter((t) => scopeRepoIds.includes(t.repoId));
+  const [draft, setDraft, clearDraft] = useDraft(chatDraftKey(subject));
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   /** Set while the Stop and clear dialog is open; `fromDraft` when `/clear` was typed. */
@@ -118,14 +163,28 @@ export function useChatConversation(
     setSending(true);
     setSendError(null);
     try {
-      const next = await sendChat(repo.id, text, taskId);
-      queryClient.setQueryData<ChatState>(queryKeys.chat(repo.id, taskId), next);
+      if (subject.kind === "new-exploration") {
+        const created = await createExploration({ repoIds: [...subject.repoIds], message: text });
+        void queryClient.invalidateQueries({ queryKey: queryKeys.explorations });
+        subject.onCreated(created);
+        return;
+      }
+      const next = await sendChat(target!, text);
+      queryClient.setQueryData<ChatState>(chatKeyOf(target!), next);
+      if (subject.kind === "exploration") {
+        void queryClient.invalidateQueries({ queryKey: queryKeys.explorations });
+      }
       scrollToEnd();
     } catch (cause) {
+      const removed =
+        subject.kind === "new-exploration" && cause instanceof ApiError && cause.status === 404;
+      if (removed) void queryClient.invalidateQueries({ queryKey: queryKeys.repos });
       throw new Error(
         cause instanceof ApiError && cause.status === 409
           ? "The chat is still answering. Wait, or send /clear."
-          : errorMessage(cause),
+          : removed
+            ? REPO_REMOVED_MESSAGE
+            : errorMessage(cause),
         { cause },
       );
     } finally {
@@ -160,11 +219,17 @@ export function useChatConversation(
   }
 
   const canClear = busy || count > 0;
-  const needsId = messages ? needsCardId(messages, repoTasks, repo.id) : null;
+  const needsId = messages ? needsCardId(messages, repoTasks, repoId) : null;
+  /** Whether Send can go: a new exploration needs nothing loaded. */
+  const ready = target === null || !chat.isPending;
 
   return {
-    repo,
+    subject,
+    target,
+    repoId,
     taskId,
+    scopeRepoIds,
+    ready,
     chat,
     repoTasks,
     draft,

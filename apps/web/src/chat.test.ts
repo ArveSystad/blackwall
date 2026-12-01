@@ -568,6 +568,22 @@ describe("turnIntoTaskProposal", () => {
     text,
   });
 
+  it("goes to an exploration's home and reads its other repos", () => {
+    expect(turnIntoTaskProposal(reply("Fix it"), ["r1", "r2", "r3"])).toEqual({
+      kind: "create-task",
+      title: "Fix it",
+      description: "Fix it",
+      repoId: "r1",
+      referenceRepoIds: ["r2", "r3"],
+    });
+    expect(turnIntoTaskProposal(reply("Fix it"), ["r1"])).toEqual({
+      kind: "create-task",
+      title: "Fix it",
+      description: "Fix it",
+      repoId: "r1",
+    });
+  });
+
   it("titles the task with the first line, without a heading marker", () => {
     expect(turnIntoTaskProposal(reply("  ## Fix the bug\n\nDetails\n"))).toEqual({
       kind: "create-task",

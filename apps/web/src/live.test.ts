@@ -376,6 +376,7 @@ describe("applyServerEvent", () => {
     const chat = {
       repoId: "r1",
       taskId: null,
+      explorationId: null,
       busy: true,
       activity: "Grep · useTheme",
       draft: "Partly",
@@ -391,6 +392,7 @@ describe("applyServerEvent", () => {
     const chat = {
       repoId: "r1",
       taskId: "t1",
+      explorationId: null,
       busy: false,
       activity: null,
       draft: null,
@@ -400,6 +402,58 @@ describe("applyServerEvent", () => {
     expect(client.getQueryData(["chat", "r1", "t1"])).toEqual(chat);
     expect(client.getQueryData(queryKeys.chat("r1"))).toBeUndefined();
     expect(client.getQueryData(queryKeys.chat("r1", "t2"))).toBeUndefined();
+  });
+
+  describe("exploration chats", () => {
+    const row = (busy: boolean) => ({
+      id: "e1",
+      title: "Auth",
+      repoIds: ["r1"],
+      busy,
+      unread: false,
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    });
+    const chat = (busy: boolean) => ({
+      repoId: "r1",
+      taskId: null,
+      explorationId: "e1",
+      busy,
+      activity: null,
+      draft: null,
+      messages: [],
+    });
+
+    it("writes the exploration's chat apart from the repo's and patches busy on its row", () => {
+      client.setQueryData(queryKeys.explorations, [row(false)]);
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      applyServerEvent(client, { type: "chat.upserted", payload: { chat: chat(true) } });
+      expect(client.getQueryData(queryKeys.explorationChat("e1"))).toEqual(chat(true));
+      expect(client.getQueryData(queryKeys.chat("r1"))).toBeUndefined();
+      expect(client.getQueryData(queryKeys.explorations)).toEqual([row(true)]);
+      expect(invalidate).not.toHaveBeenCalled();
+    });
+
+    it("refetches the list only when a turn ends", () => {
+      client.setQueryData(queryKeys.explorations, [row(true)]);
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      applyServerEvent(client, { type: "chat.upserted", payload: { chat: chat(true) } });
+      expect(invalidate).not.toHaveBeenCalled();
+      applyServerEvent(client, { type: "chat.upserted", payload: { chat: chat(false) } });
+      expect(client.getQueryData(queryKeys.explorations)).toEqual([row(false)]);
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.explorations });
+    });
+
+    it("leaves the exploration list alone for repo chats", () => {
+      client.setQueryData(queryKeys.explorations, [row(true)]);
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      applyServerEvent(client, {
+        type: "chat.upserted",
+        payload: { chat: { ...chat(false), explorationId: null } },
+      });
+      expect(client.getQueryData(queryKeys.explorations)).toEqual([row(true)]);
+      expect(invalidate).not.toHaveBeenCalled();
+    });
   });
 
   it("writes voice state in place, and refetches what a voice submit created once", () => {

@@ -2,8 +2,11 @@ import {
   ChatActionNotFoundError,
   ChatBusyError,
   ChatMessageNotFoundError,
+  ExplorationNotFoundError,
   RepoNotFoundError,
   TaskNotFoundError,
+  repoChatScope,
+  type ChatScope,
 } from "@blackwall/core";
 import { MAX_TITLE_CHARS, chatStateSchema, type ChatState } from "@blackwall/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,42 +20,57 @@ let busy: boolean;
 let chat: { [K in keyof ChatRouteService]: ReturnType<typeof vi.fn<ChatRouteService[K]>> };
 
 function state(repoId: string, taskId?: string): ChatState {
-  return { repoId, taskId: taskId ?? null, busy, activity: null, draft: null, messages: [] };
+  return {
+    repoId,
+    taskId: taskId ?? null,
+    explorationId: null,
+    busy,
+    activity: null,
+    draft: null,
+    messages: [],
+  };
 }
 
-function known(repoId: string, taskId?: string) {
-  if (repoId !== "r1") throw new RepoNotFoundError(repoId);
-  if (taskId !== undefined && taskId !== "t1") throw new TaskNotFoundError(taskId);
+/** The state of a scope the mock knows; throws like the service for anything else. */
+function stateOf(scope: ChatScope): ChatState {
+  if (scope.kind === "exploration") {
+    if (scope.explorationId !== "e1") throw new ExplorationNotFoundError(scope.explorationId);
+    return { ...state("r1"), explorationId: "e1" };
+  }
+  if (scope.repoId !== "r1") throw new RepoNotFoundError(scope.repoId);
+  if (scope.kind === "task" && scope.taskId !== "t1") throw new TaskNotFoundError(scope.taskId);
+  return state(scope.repoId, scope.kind === "task" ? scope.taskId : undefined);
 }
 
 beforeEach(() => {
   busy = false;
   chat = {
-    get: vi.fn((repoId: string, taskId?: string) => {
-      known(repoId, taskId);
-      return state(repoId, taskId);
-    }),
-    send: vi.fn((repoId: string, text: string, taskId?: string) => {
-      known(repoId, taskId);
+    get: vi.fn((scope: ChatScope) => stateOf(scope)),
+    send: vi.fn((scope: ChatScope, text: string) => {
+      const found = stateOf(scope);
       if (busy && text.trim() !== "/clear") throw new ChatBusyError();
-      return state(repoId, taskId);
+      return found;
     }),
-    markApplied: vi.fn((repoId: string, actionId: string, taskId?: string) => {
-      known(repoId, taskId);
+    markApplied: vi.fn((scope: ChatScope, actionId: string) => {
+      const found = stateOf(scope);
       if (actionId !== "a1") throw new ChatActionNotFoundError(actionId);
-      return state(repoId, taskId);
+      return found;
     }),
-    addAction: vi.fn((repoId: string, messageId: string, _proposal, taskId?: string) => {
-      known(repoId, taskId);
+    addAction: vi.fn((scope: ChatScope, messageId: string) => {
+      const found = stateOf(scope);
       if (messageId !== "m1") throw new ChatMessageNotFoundError(messageId);
-      return state(repoId, taskId);
+      return found;
     }),
   };
 });
 
 function request(path: string, init: { method?: string; body?: unknown } = {}) {
+  return requestAt(`repos/${path}`, init);
+}
+
+function requestAt(path: string, init: { method?: string; body?: unknown } = {}) {
   const app = createApp({ token: "test-token", getPort: () => port, chat }).app;
-  return app.request(`http://${host}/api/repos/${path}`, {
+  return app.request(`http://${host}/api/${path}`, {
     method: init.method ?? "GET",
     headers: {
       host,
@@ -68,7 +86,7 @@ describe("chat routes", () => {
     const res = await request("r1/chat");
     expect(res.status).toBe(200);
     expect(chatStateSchema.parse(await res.json())).toEqual(state("r1"));
-    expect(chat.get).toHaveBeenCalledWith("r1", undefined);
+    expect(chat.get).toHaveBeenCalledWith(repoChatScope("r1"));
     expect((await request("nope/chat")).status).toBe(404);
   });
 
@@ -76,23 +94,23 @@ describe("chat routes", () => {
     const res = await request("r1/tasks/t1/chat");
     expect(res.status).toBe(200);
     expect(chatStateSchema.parse(await res.json())).toEqual(state("r1", "t1"));
-    expect(chat.get).toHaveBeenCalledWith("r1", "t1");
+    expect(chat.get).toHaveBeenCalledWith(repoChatScope("r1", "t1"));
     expect((await request("r1/tasks/nope/chat")).status).toBe(404);
   });
 
   it("accepts a message for the background answer", async () => {
     const res = await request("r1/chat", { method: "POST", body: { text: " Hi " } });
     expect(res.status).toBe(202);
-    expect(chat.send).toHaveBeenCalledWith("r1", "Hi", undefined);
+    expect(chat.send).toHaveBeenCalledWith(repoChatScope("r1"), "Hi");
   });
 
   it("sends to the task's chat from the URL, and ignores a task id in the body", async () => {
     const res = await request("r1/tasks/t1/chat", { method: "POST", body: { text: "Why?" } });
     expect(res.status).toBe(202);
-    expect(chat.send).toHaveBeenCalledWith("r1", "Why?", "t1");
+    expect(chat.send).toHaveBeenCalledWith(repoChatScope("r1", "t1"), "Why?");
 
     await request("r1/chat", { method: "POST", body: { text: "Hi", taskId: "t1" } });
-    expect(chat.send).toHaveBeenLastCalledWith("r1", "Hi", undefined);
+    expect(chat.send).toHaveBeenLastCalledWith(repoChatScope("r1"), "Hi");
     expect(
       (await request("r1/tasks/nope/chat", { method: "POST", body: { text: "Hi" } })).status,
     ).toBe(404);
@@ -102,14 +120,14 @@ describe("chat routes", () => {
     expect((await request("r1/tasks/t1/chat/actions/a1/applied", { method: "POST" })).status).toBe(
       200,
     );
-    expect(chat.markApplied).toHaveBeenCalledWith("r1", "a1", "t1");
+    expect(chat.markApplied).toHaveBeenCalledWith(repoChatScope("r1", "t1"), "a1");
     const proposal = { kind: "create-task", title: "T", description: "D" };
     const res = await request("r1/tasks/t1/chat/messages/m1/actions", {
       method: "POST",
       body: proposal,
     });
     expect(res.status).toBe(200);
-    expect(chat.addAction).toHaveBeenCalledWith("r1", "m1", proposal, "t1");
+    expect(chat.addAction).toHaveBeenCalledWith(repoChatScope("r1", "t1"), "m1", proposal);
   });
 
   it("rejects empty text, unknown repos and messages while answering, but not /clear", async () => {
@@ -126,7 +144,7 @@ describe("chat routes", () => {
   it("marks an action applied", async () => {
     const res = await request("r1/chat/actions/a1/applied", { method: "POST" });
     expect(res.status).toBe(200);
-    expect(chat.markApplied).toHaveBeenCalledWith("r1", "a1", undefined);
+    expect(chat.markApplied).toHaveBeenCalledWith(repoChatScope("r1"), "a1");
     expect((await request("r1/chat/actions/zz/applied", { method: "POST" })).status).toBe(404);
     expect((await request("nope/chat/actions/a1/applied", { method: "POST" })).status).toBe(404);
   });
@@ -138,12 +156,11 @@ describe("chat routes", () => {
     const res = await post(path, { kind: "create-task", title: " Fix it ", description: " Why " });
     expect(res.status).toBe(200);
     expect(chatStateSchema.parse(await res.json())).toEqual(state("r1"));
-    expect(chat.addAction).toHaveBeenCalledWith(
-      "r1",
-      "m1",
-      { kind: "create-task", title: "Fix it", description: "Why" },
-      undefined,
-    );
+    expect(chat.addAction).toHaveBeenCalledWith(repoChatScope("r1"), "m1", {
+      kind: "create-task",
+      title: "Fix it",
+      description: "Why",
+    });
 
     const valid = { kind: "create-task", title: "T", description: "D" };
     expect((await post(path, { ...valid, title: "  " })).status).toBe(400);
@@ -159,9 +176,25 @@ describe("chat routes", () => {
     };
     const envRes = await post(path, env);
     expect(envRes.status).toBe(200);
-    expect(chat.addAction).toHaveBeenLastCalledWith("r1", "m1", env, undefined);
+    expect(chat.addAction).toHaveBeenLastCalledWith(repoChatScope("r1"), "m1", env);
     expect((await post(path, { ...valid, kind: "delete-repo" })).status).toBe(400);
     expect((await post("r1/chat/messages/zz/actions", valid)).status).toBe(404);
     expect((await post("nope/chat/messages/m1/actions", valid)).status).toBe(404);
+  });
+
+  it("serves an exploration's chat at its own mount", async () => {
+    const scope = { kind: "exploration", explorationId: "e1" };
+    const res = await requestAt("explorations/e1/chat");
+    expect(res.status).toBe(200);
+    expect(chatStateSchema.parse(await res.json()).explorationId).toBe("e1");
+    expect(chat.get).toHaveBeenCalledWith(scope);
+
+    const sent = await requestAt("explorations/e1/chat", { method: "POST", body: { text: "Hi" } });
+    expect(sent.status).toBe(202);
+    expect(chat.send).toHaveBeenCalledWith(scope, "Hi");
+
+    await requestAt("explorations/e1/chat/actions/a1/applied", { method: "POST" });
+    expect(chat.markApplied).toHaveBeenCalledWith(scope, "a1");
+    expect((await requestAt("explorations/nope/chat")).status).toBe(404);
   });
 });

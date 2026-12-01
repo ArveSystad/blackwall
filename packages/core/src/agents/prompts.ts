@@ -228,6 +228,15 @@ export function subagentGuide(cli: AgentCli, profile: PermissionProfile): string
   ].join("\n");
 }
 
+/** The chat's and Discover's rules for drawn sketches and diagrams. */
+const ILLUSTRATIONS = [
+  "## Illustrations",
+  "",
+  "When the user asks for a sketch, mockup, diagram or illustration, you may include one self-contained ```svg fenced block in `reply`: set `viewBox`, keep it under 100 KB, and use no scripts, event handlers, `<foreignObject>` or external references (links, images, fonts).",
+  "Prefer the app's palette: cyan, magenta and green strokes and text on a dark background (draw a dark background rect).",
+  "Outside the chat it shows as code, so never put SVG in task descriptions or messages to tasks.",
+] as const;
+
 /**
  * The system prompt of the repo chat: the role, the read-only workspace rules
  * and the actions contract. The agent proposes actions; the user applies them.
@@ -243,11 +252,7 @@ export function chatSystemPrompt(
     "You are Blackwall's chat assistant for one repository. Answer questions about its code, its backlog and its tasks.",
     "Keep replies short and concrete; use markdown, and cite files as repo-relative paths.",
     "",
-    "## Illustrations",
-    "",
-    "When the user asks for a sketch, mockup, diagram or illustration, you may include one self-contained ```svg fenced block in `reply`: set `viewBox`, keep it under 100 KB, and use no scripts, event handlers, `<foreignObject>` or external references (links, images, fonts).",
-    "Prefer the app's palette: cyan, magenta and green strokes and text on a dark background (draw a dark background rect).",
-    "Outside the chat it shows as code, so never put SVG in task descriptions or messages to tasks.",
+    ...ILLUSTRATIONS,
     "",
     "## Workspace rules",
     "",
@@ -422,6 +427,40 @@ function historyEntry({ role, text }: ChatHistoryEntry): string {
   return `**${role === "user" ? "User" : "Assistant"}:** ${short}`;
 }
 
+/** A task in a state block, with its open questions on the lines below. */
+function stateTaskLines(t: ChatStateTask, questions: readonly ChatStateQuestion[]): string[] {
+  return [
+    [
+      `- \`${t.id}\` ${t.title}`,
+      `origin ${t.origin.kind}${t.mode ? ` (${t.mode})` : ""}`,
+      `status ${t.status}`,
+      `stage ${t.stage ?? "none"}`,
+      `gate ${t.gate ?? "none"}`,
+      ...((t.status === "failed" || t.status === "interrupted") && t.error
+        ? [`error: ${excerpt(t.error)}`]
+        : []),
+      ...(t.shortSummary ? [`summary: ${excerpt(t.shortSummary)}`] : []),
+    ].join(" · "),
+    ...questions.map((q) => `  - question \`${q.id}\`: ${excerpt(q.question)}`),
+  ];
+}
+
+/** A backlog item in a state block. */
+function backlogLine(i: ChatStateBacklogItem): string {
+  return [
+    `- \`${i.id}\` ${i.title}`,
+    `status ${i.status}`,
+    ...(i.freeText.trim() ? [excerpt(i.freeText)] : []),
+  ].join(" · ");
+}
+
+/** The earlier conversation a fresh CLI session gets; nothing without history. */
+function historySection(history: readonly ChatHistoryEntry[]): string[] {
+  return history.length > 0
+    ? ["## Earlier conversation", "", ...history.flatMap((h) => [historyEntry(h), ""])]
+    : [];
+}
+
 /**
  * One chat message's prompt: a fresh `Blackwall state` block with the repo's
  * unarchived tasks (with the error of failed and interrupted ones, and the
@@ -459,27 +498,8 @@ export function chatStatePrompt({
   currentRepoId?: string;
 }): string {
   const remembered = memoriesPromptSection(memories);
-  const taskLines = tasks.flatMap((t) => [
-    [
-      `- \`${t.id}\` ${t.title}`,
-      `origin ${t.origin.kind}${t.mode ? ` (${t.mode})` : ""}`,
-      `status ${t.status}`,
-      `stage ${t.stage ?? "none"}`,
-      `gate ${t.gate ?? "none"}`,
-      ...((t.status === "failed" || t.status === "interrupted") && t.error
-        ? [`error: ${excerpt(t.error)}`]
-        : []),
-      ...(t.shortSummary ? [`summary: ${excerpt(t.shortSummary)}`] : []),
-    ].join(" · "),
-    ...(questions[t.id] ?? []).map((q) => `  - question \`${q.id}\`: ${excerpt(q.question)}`),
-  ]);
-  const backlogLines = backlog.map((i) =>
-    [
-      `- \`${i.id}\` ${i.title}`,
-      `status ${i.status}`,
-      ...(i.freeText.trim() ? [excerpt(i.freeText)] : []),
-    ].join(" · "),
-  );
+  const taskLines = tasks.flatMap((t) => stateTaskLines(t, questions[t.id] ?? []));
+  const backlogLines = backlog.map(backlogLine);
   return [
     "## Blackwall state",
     "",
@@ -500,10 +520,103 @@ export function chatStatePrompt({
         ]
       : []),
     ...(remembered ? [remembered, ""] : []),
-    ...(history.length > 0
-      ? ["## Earlier conversation", "", ...history.flatMap((h) => [historyEntry(h), ""])]
-      : []),
+    ...historySection(history),
     ...(focus ? focusSection(focus) : []),
+    "## Message",
+    "",
+    text,
+  ].join("\n");
+}
+
+/**
+ * The system prompt of a Discover exploration: explore code, architecture and
+ * issues across the repos in scope, read-only, drawing diagrams on request,
+ * and propose only `create-task` (in a scope repo, optionally reading others).
+ */
+export function exploreSystemPrompt(referenceRepos: readonly ReferenceRepoPrompt[] = []): string {
+  const refs = referenceReposSection(referenceRepos);
+  return [
+    "You are Blackwall's exploration assistant. The user explores code, architecture and issues across the repositories in scope, conversationally.",
+    "Explain how things fit together across the repos. Keep replies concrete; use markdown, and cite files as repo-relative paths with the repo name.",
+    "Draw a diagram when the user asks for one or when the structure is easier to see than to read.",
+    "",
+    ...ILLUSTRATIONS,
+    "",
+    "## Workspace rules",
+    "",
+    workspaceRules("read-only"),
+    "The current directory is the home repo's checkout; the other repos in scope are listed below.",
+    ...(refs === "" ? [] : ["", refs]),
+    "",
+    "## Actions contract",
+    "",
+    "Each message starts with a fresh `Blackwall state` block listing the repos in scope (the first is home) and, per repo, its tasks and backlog items. Its `Scope` section is the only source of repo ids.",
+    "Reply with one JSON object: `reply` is your markdown answer, `actions` lists actions you propose. Nothing happens until the user applies one.",
+    "",
+    `- \`create-task\` \`{ title, description, repoId?, referenceRepoIds? }\`: when the exploration turns into work, add a task to the backlog of \`repoId\`, a repo from \`Scope\` (home when left out). \`referenceRepoIds\` lists other scope repos the task needs to read. A title of at most ${MAX_TITLE_CHARS} characters; a description an engineer could plan from.`,
+    "",
+    "Propose no other action kind. Use only repo ids from the `Scope` section. Propose a task only when the user asks for one or the conversation clearly arrived at work to do;",
+    "otherwise reply with an empty `actions` list.",
+  ].join("\n");
+}
+
+/** A repo in scope of an exploration, with its tasks and backlog. */
+export interface ExploreStateRepo {
+  id: string;
+  name: string;
+  /** The origin's host, lower-cased; null without a remote. */
+  host: string | null;
+  tasks: readonly ChatStateTask[];
+  backlog: readonly ChatStateBacklogItem[];
+}
+
+/**
+ * One exploration message's prompt: a `Blackwall state` block with a `Scope`
+ * section (the first repo is home), each repo's unarchived tasks and backlog
+ * under its name, the home repo's relevant memories, the earlier conversation
+ * on a fresh CLI session, then the user's text.
+ */
+export function exploreStatePrompt({
+  repos,
+  text,
+  history = [],
+  memories = [],
+}: {
+  /** The live repos in scope, home first. */
+  repos: readonly ExploreStateRepo[];
+  text: string;
+  history?: readonly ChatHistoryEntry[];
+  /** What blackwall remembers about the home repo that bears on this message. */
+  memories?: readonly PromptMemory[];
+}): string {
+  const remembered = memoriesPromptSection(memories);
+  return [
+    "## Blackwall state",
+    "",
+    "### Scope",
+    "",
+    ...repos.map(
+      (r, i) => `- \`${r.id}\` ${r.name} · host ${r.host ?? "none"}${i === 0 ? " (home)" : ""}`,
+    ),
+    "",
+    ...repos.flatMap((r) => {
+      const taskLines = r.tasks.flatMap((t) => stateTaskLines(t, []));
+      const backlogLines = r.backlog.map(backlogLine);
+      return [
+        `#### ${r.name}`,
+        "",
+        "Tasks:",
+        "",
+        ...(taskLines.length > 0 ? taskLines : ["(none)"]),
+        "",
+        "Backlog:",
+        "",
+        ...(backlogLines.length > 0 ? backlogLines : ["(none)"]),
+        "",
+      ];
+    }),
+    ...(remembered ? [remembered, ""] : []),
+    ...historySection(history),
     "## Message",
     "",
     text,
@@ -591,6 +704,8 @@ export function voiceCommandPrompt({
   focus,
   waiting,
   memories = [],
+  discover = false,
+  exploration = null,
 }: {
   text: string;
   backlog: readonly VoiceStateBacklogItem[];
@@ -603,6 +718,10 @@ export function voiceCommandPrompt({
   waiting: readonly VoiceStateWaitingTask[];
   /** What blackwall remembers about the selected repo that bears on the transcript. */
   memories?: readonly PromptMemory[];
+  /** The sending tab is in Discover. */
+  discover?: boolean;
+  /** The exploration open in Discover; null on the start state or outside Discover. */
+  exploration?: { title: string } | null;
 }): string {
   const remembered = memoriesPromptSection(memories);
   const backlogLines = backlog.map((i) => `- \`${i.id}\` ${i.title}`);
@@ -657,6 +776,15 @@ export function voiceCommandPrompt({
     "",
     ...(waitingLines.length > 0 ? waitingLines : ["(none)"]),
     "",
+    ...(discover
+      ? [
+          "### Discover",
+          "",
+          "The user is in Discover. Chat messages go to the open exploration, not the repo's or a task's chat.",
+          `- open exploration: ${exploration ? exploration.title : "(none: the user is starting a new one)"}`,
+          "",
+        ]
+      : []),
     ...(remembered ? [remembered, ""] : []),
     "## Transcript",
     "",

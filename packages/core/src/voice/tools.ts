@@ -46,6 +46,13 @@ export interface VoiceToolContext {
   approvePlan(taskId: string): Promise<Task>;
   /** Sends a chat message to the repo's chat, or to the task's conversation. */
   sendChat(repoId: string, text: string, taskId?: string): ChatState;
+  /** The sending tab is in Discover: chat goes to its exploration, never a repo or task chat. */
+  discover: boolean;
+  /** The exploration open in the sending tab's Discover; null on its start state. */
+  focusExplorationId: string | null;
+  explorations: Pick<Repositories["explorations"], "get">;
+  /** Sends a message to an exploration's conversation. */
+  sendExplorationChat(explorationId: string, text: string): ChatState;
   /** Queues a UI action for the tab that sent the command. */
   pushAction(action: NewVoiceUiAction): void;
   /** The open draft; `set` publishes it. */
@@ -254,9 +261,21 @@ const selectRepo = tool({
 const sendChatMessage = tool({
   name: "send_chat_message",
   description:
-    "Write a message to the chat and open the chat panel. On a task page it goes to the focused task's conversation; otherwise to the selected repo's chat.",
+    "Write a message to the chat and open the chat panel. On a task page it goes to the focused task's conversation; otherwise to the selected repo's chat. In Discover it goes to the open exploration instead, and opens no panel.",
   input: z.object({ text: z.string().trim().min(1, "Say what to write") }),
   async run(ctx, input) {
+    if (ctx.discover) {
+      const exploration = ctx.focusExplorationId
+        ? ctx.explorations.get(ctx.focusExplorationId)
+        : undefined;
+      if (!exploration) {
+        throw new VoiceToolError("Start an exploration first: type the first question in Discover");
+      }
+      await relay("Could not send the message", () =>
+        ctx.sendExplorationChat(exploration.id, input.text),
+      );
+      return `Sent the message to the exploration '${exploration.title}'.`;
+    }
     const focus = ctx.focusTaskId ? focusedTask(ctx) : null;
     await relay("Could not send the message", () =>
       focus

@@ -15,7 +15,7 @@ export function ChatLog({
   label: string;
 }) {
   const { chat, log, end, onScroll, messages, busy, liveDraft, count, fade, onGrow } = conversation;
-  const { repo, taskId, repoTasks, needsId } = conversation;
+  const { target, repoId, taskId, scopeRepoIds, repoTasks, needsId, subject } = conversation;
 
   if (chat.isPending) return <EmptyState key="loading" role="status" title="Opening channel…" />;
   if (chat.isError) {
@@ -41,23 +41,26 @@ export function ChatLog({
     >
       {count === 0 && !busy && liveDraft === null && (
         <p className="m-0 text-meta text-muted-foreground">
-          Channel open. Ask about this {taskId ? "task" : "repo"}. Proposed actions wait for you to
-          apply them.
+          Channel open. Ask about{" "}
+          {subject.kind === "repo" ? `this ${taskId ? "task" : "repo"}` : "the repos in scope"}.
+          Proposed actions wait for you to apply them.
         </p>
       )}
-      {messages?.map((message) => (
-        <MessageItem
-          key={message.id}
-          message={message}
-          repoId={repo.id}
-          taskId={taskId}
-          tasks={repoTasks}
-          needsId={needsId}
-          fadeIn={fade?.fading.has(message.id) ?? false}
-          streamFrom={fade?.streamFrom.get(message.id) ?? null}
-          onGrow={onGrow}
-        />
-      ))}
+      {target !== null &&
+        messages?.map((message) => (
+          <MessageItem
+            key={message.id}
+            message={message}
+            target={target}
+            repoId={repoId}
+            scopeRepoIds={subject.kind === "exploration" ? scopeRepoIds : undefined}
+            tasks={repoTasks}
+            needsId={needsId}
+            fadeIn={fade?.fading.has(message.id) ?? false}
+            streamFrom={fade?.streamFrom.get(message.id) ?? null}
+            onGrow={onGrow}
+          />
+        ))}
       {liveDraft !== null && (
         <DraftMessage text={liveDraft} from={fade?.draftFrom ?? 0} onGrow={onGrow} />
       )}

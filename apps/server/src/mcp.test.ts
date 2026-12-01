@@ -52,6 +52,8 @@ beforeEach(() => {
     answerQuestion: vi.fn(),
     approvePlan: vi.fn(),
     sendChat: vi.fn(),
+    explorations: r.explorations,
+    sendExplorationChat: vi.fn(),
     backlogItems: r.backlogItems,
     memories: r.memories,
     runner: createSettingsService({ settings: r.settings, tags: r.tags }),

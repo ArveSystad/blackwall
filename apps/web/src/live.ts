@@ -1,6 +1,7 @@
 import {
   parseServerEvent,
   type ChatState,
+  type Exploration,
   type ProjectRun,
   type ProjectRunOutput,
   type ClientEvent,
@@ -211,6 +212,25 @@ function patchStepUsage(client: QueryClient, step: Step): void {
 }
 
 /**
+ * An exploration's `chat.upserted`: writes its conversation and patches `busy`
+ * on its row in the list. When a turn ends (busy to idle) the list refetches,
+ * so the row carries the server's `unread` and new title.
+ */
+function applyExplorationChat(client: QueryClient, explorationId: string, chat: ChatState): void {
+  client.setQueryData<ChatState>(queryKeys.explorationChat(explorationId), chat);
+  const before = client
+    .getQueryData<Exploration[]>(queryKeys.explorations)
+    ?.find((e) => e.id === explorationId);
+  if (before === undefined || before.busy === chat.busy) return;
+  client.setQueryData<Exploration[]>(queryKeys.explorations, (list) =>
+    list?.map((e) => (e.id === explorationId ? { ...e, busy: chat.busy } : e)),
+  );
+  if (before.busy && !chat.busy) {
+    void client.invalidateQueries({ queryKey: queryKeys.explorations });
+  }
+}
+
+/**
  * Applies a server event to the Query cache: task changes are written in
  * place, and refetch a task's git data only when a field that can move it
  * changed; everything else invalidates the queries that hold it, so open views
@@ -326,6 +346,10 @@ export function applyServerEvent(client: QueryClient, event: ServerEvent): void 
       break;
     case "chat.upserted": {
       const { chat } = event.payload;
+      if (chat.explorationId !== null) {
+        applyExplorationChat(client, chat.explorationId, chat);
+        break;
+      }
       client.setQueryData<ChatState>(queryKeys.chat(chat.repoId, chat.taskId), chat);
       break;
     }

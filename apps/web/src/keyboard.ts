@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useModeLayerActive } from "./mode-layer";
 
 /**
  * True when a key press goes to a text field or an open/focused select menu, where global shortcuts
@@ -33,7 +34,8 @@ export function modKeyLabel(key: string): string {
 }
 
 /**
- * Calls the latest `handler` for every key press on the window while `enabled`. `capture` runs it
+ * Calls the latest `handler` for every key press on the window while `enabled` and the caller's
+ * mode layer (Work or Discover) shows, so a hidden layer's keys go quiet. `capture` runs it
  * before every bubble listener, such as `GridWindow`'s Escape, whatever order they mounted in.
  */
 export function useWindowKeydown(
@@ -42,17 +44,19 @@ export function useWindowKeydown(
   capture = false,
 ): void {
   const latest = useRef(handler);
+  const active = useModeLayerActive();
+  const listening = enabled && active;
   useEffect(() => {
     latest.current = handler;
   });
   useEffect(() => {
-    if (!enabled) return;
+    if (!listening) return;
     function onKeyDown(event: KeyboardEvent) {
       latest.current(event);
     }
     window.addEventListener("keydown", onKeyDown, capture);
     return () => window.removeEventListener("keydown", onKeyDown, capture);
-  }, [enabled, capture]);
+  }, [listening, capture]);
 }
 
 /** A plain Escape no other handler claimed and not aimed at a text field or select menu. */

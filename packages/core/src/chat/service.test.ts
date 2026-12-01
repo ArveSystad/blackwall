@@ -1,7 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ChatState, ServerEvent } from "@blackwall/shared";
+import {
+  DEFAULT_EXPLORATION_TITLE,
+  MAX_TITLE_CHARS,
+  type ChatState,
+  type ServerEvent,
+} from "@blackwall/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpenedDatabase } from "../db/database.js";
 import { openTestDatabase } from "../testing/index.js";
@@ -15,6 +20,7 @@ import { emptyUsage } from "../agents/adapters/types.js";
 import { createRepositories, type Repositories } from "../db/repositories.js";
 import { TaskNotFoundError } from "../pipeline/engine.js";
 import { createFakeAdapter, type FakeAdapter, type FakeScript } from "../pipeline/fake-adapter.js";
+import { ExplorationNotFoundError } from "../explorations/errors.js";
 import { RepoNotFoundError } from "../repos/service.js";
 import {
   CHAT_DRAFT_THROTTLE_MS,
@@ -22,6 +28,9 @@ import {
   ChatBusyError,
   ChatMessageNotFoundError,
   createChatService,
+  explorationTitleFrom,
+  repoChatScope,
+  type ChatScope,
   type ChatService,
 } from "./service.js";
 
@@ -64,6 +73,8 @@ function createService({
     backlogItems: r.backlogItems,
     memories: { relevant: () => [] },
     messages: r.chatMessages,
+    explorations: r.explorations,
+    explorationMessages: r.explorationMessages,
     modelFor: () => "planner-model",
     publish: (event) => events.push(event),
     ...options,
@@ -84,10 +95,10 @@ afterEach(() => {
 
 /** Resolves once the repo's chat, or the task's when `taskId` is given, is idle again. */
 async function idle(id = repoId, taskId?: string): Promise<ChatState> {
-  for (let i = 0; i < 100 && chat.get(id, taskId).busy; i++) {
+  for (let i = 0; i < 100 && chat.get(repoChatScope(id, taskId)).busy; i++) {
     await new Promise((resolve) => setImmediate(resolve));
   }
-  return chat.get(id, taskId);
+  return chat.get(repoChatScope(id, taskId));
 }
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -170,20 +181,20 @@ describe("chat service drafts", () => {
   it("publishes the streamed reply as a throttled draft, then the final reply", async () => {
     const { adapter: driven, runs } = drivenAdapter();
     chat = createService({ cli: driven });
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     const run = runs[0]!;
     expect(run.options.streamPartial).toBe(true);
 
     run.emit(partial('{"reply":"Hel'));
     await tick();
-    expect(chat.get(repoId).draft).toBe("Hel");
+    expect(chat.get(repoChatScope(repoId)).draft).toBe("Hel");
     run.emit(partial('{"reply":"Hello'));
     run.emit(partial('{"reply":"Hello wor'));
     await tick();
     // Throttled: the newer drafts wait for the next slot.
-    expect(chat.get(repoId).draft).toBe("Hel");
+    expect(chat.get(repoChatScope(repoId)).draft).toBe("Hel");
     vi.advanceTimersByTime(CHAT_DRAFT_THROTTLE_MS);
-    expect(chat.get(repoId).draft).toBe("Hello wor");
+    expect(chat.get(repoChatScope(repoId)).draft).toBe("Hello wor");
     expect(drafts().filter((d) => d !== null)).toEqual(["Hel", "Hello wor"]);
 
     run.emit(partial('{"reply":"Hello world"'));
@@ -195,23 +206,23 @@ describe("chat service drafts", () => {
     // The pending draft never goes out after the final reply.
     vi.advanceTimersByTime(CHAT_DRAFT_THROTTLE_MS);
     expect(drafts().at(-1)).toBeNull();
-    expect(chat.get(repoId).draft).toBeNull();
+    expect(chat.get(repoChatScope(repoId)).draft).toBeNull();
   });
 
   it("drops the draft when a top-level tool call starts, but not a sub-agent's", async () => {
     const { adapter: driven, runs } = drivenAdapter();
     chat = createService({ cli: driven });
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     const run = runs[0]!;
     run.emit({ type: "partial", text: "Let me look.", json: false });
     await tick();
-    expect(chat.get(repoId).draft).toBe("Let me look.");
+    expect(chat.get(repoChatScope(repoId)).draft).toBe("Let me look.");
     run.emit({ type: "tool-call-start", id: "t1", name: "Read", input: {}, parentId: "a1" });
     await tick();
-    expect(chat.get(repoId).draft).toBe("Let me look.");
+    expect(chat.get(repoChatScope(repoId)).draft).toBe("Let me look.");
     run.emit({ type: "tool-call-start", id: "t2", name: "Grep", input: { pattern: "x" } });
     await tick();
-    expect(chat.get(repoId)).toMatchObject({ draft: null, activity: "Grep · x" });
+    expect(chat.get(repoChatScope(repoId))).toMatchObject({ draft: null, activity: "Grep · x" });
     run.finish({ reply: "Found it", actions: [] });
     await idle();
   });
@@ -219,34 +230,34 @@ describe("chat service drafts", () => {
   it("clears the draft on /clear and drops the old turn's late partials", async () => {
     const { adapter: driven, runs } = drivenAdapter();
     chat = createService({ cli: driven });
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     const run = runs[0]!;
     run.emit(partial('{"reply":"Hel'));
     await tick();
     run.emit(partial('{"reply":"Hello'));
     await tick();
 
-    expect(chat.send(repoId, "/clear")).toMatchObject({ draft: null, messages: [] });
+    expect(chat.send(repoChatScope(repoId), "/clear")).toMatchObject({ draft: null, messages: [] });
     run.emit(partial('{"reply":"Hello there'));
     await tick();
     vi.advanceTimersByTime(CHAT_DRAFT_THROTTLE_MS * 2);
     run.finish({ reply: "Hello there", actions: [] });
     await tick();
-    expect(chat.get(repoId)).toMatchObject({ draft: null, messages: [] });
+    expect(chat.get(repoChatScope(repoId))).toMatchObject({ draft: null, messages: [] });
     expect(drafts().at(-1)).toBeNull();
   });
 });
 
 describe("chat service", () => {
   it("starts a read-only session in the checkout, then resumes it", async () => {
-    chat.send(repoId, "What does this repo do?");
+    chat.send(repoChatScope(repoId), "What does this repo do?");
     const first = await idle();
     expect(first.draft).toBeNull();
     expect(first.messages.map((m) => [m.role, m.text])).toEqual([
       ["user", "What does this repo do?"],
       ["assistant", "Hello"],
     ]);
-    chat.send(repoId, "And the tests?");
+    chat.send(repoChatScope(repoId), "And the tests?");
     await idle();
 
     const [one, two] = adapter.calls.map((c) => c.options);
@@ -281,7 +292,7 @@ describe("chat service", () => {
     });
 
     it("lists every repo with env names but no values in the repo chat, and keeps its env actions", async () => {
-      chat.send(repoId, "Add FOO=bar to the Claude env of every repo");
+      chat.send(repoChatScope(repoId), "Add FOO=bar to the Claude env of every repo");
       const state = await idle();
       const { prompt, systemPrompt } = adapter.calls[0]!.options;
       expect(prompt).toContain("### Repositories");
@@ -300,7 +311,7 @@ describe("chat service", () => {
 
     it("gives a task's chat no repos and drops env actions it proposes", async () => {
       const task = addTask("Fix login", repoId);
-      chat.send(repoId, "Change the env", task.id);
+      chat.send(repoChatScope(repoId, task.id), "Change the env");
       const state = await idle(repoId, task.id);
       const { prompt, systemPrompt } = adapter.calls[0]!.options;
       expect(prompt).not.toContain("### Repositories");
@@ -331,7 +342,7 @@ describe("chat service", () => {
         modelFor: () => undefined,
         publish: () => undefined,
       });
-      chat.send(repoId, "Change the env", task.id);
+      chat.send(repoChatScope(repoId, task.id), "Change the env");
       for (let i = 0; i < 100 && r.chatMessages.list(repoId, task.id).length < 2; i++) await tick();
       const { prompt, systemPrompt } = adapter.calls[0]!.options;
       expect(prompt).not.toContain("## Focused task");
@@ -345,12 +356,12 @@ describe("chat service", () => {
 
   it("passes the repo's CLI env to its chat runs, and no env when the repo has none", async () => {
     r.repos.update(repoId, { cliEnv: { claude: { CLAUDE_CONFIG_DIR: "/second" } } });
-    chat.send(repoId, "What does this repo do?");
+    chat.send(repoChatScope(repoId), "What does this repo do?");
     await idle();
     expect(adapter.calls[0]!.options.env).toEqual({ CLAUDE_CONFIG_DIR: "/second" });
 
     r.repos.update(repoId, { cliEnv: {} });
-    chat.send(repoId, "And the tests?");
+    chat.send(repoChatScope(repoId), "And the tests?");
     await idle();
     expect("env" in adapter.calls[1]!.options).toBe(false);
   });
@@ -359,7 +370,7 @@ describe("chat service", () => {
     const lib = r.repos.create({ path: tmpdir(), name: "lib" });
     // "/code/other" does not exist, so it is skipped.
     r.repos.update(repoId, { referenceRepoIds: [lib.id, otherRepoId] });
-    chat.send(repoId, "What does lib export?");
+    chat.send(repoChatScope(repoId), "What does lib export?");
     await idle();
 
     const options = adapter.calls[0]?.options;
@@ -383,19 +394,19 @@ describe("chat service", () => {
     });
     const bare = addTask("No refs", repoId);
 
-    chat.send(repoId, "What does docs say?", task.id);
+    chat.send(repoChatScope(repoId, task.id), "What does docs say?");
     await idle(repoId, task.id);
     const inTask = adapter.calls[0]?.options;
     expect(inTask?.permissions.readDirs).toEqual([worktree]);
     expect(inTask?.systemPrompt).toContain(`- docs: ${worktree}`);
     expect(inTask?.systemPrompt).not.toContain("- lib:");
 
-    chat.send(repoId, "And lib?");
+    chat.send(repoChatScope(repoId), "And lib?");
     await idle();
     expect(adapter.calls[1]?.options.permissions.readDirs).toEqual([tmpdir()]);
 
     // A task without reference repos reads none, even though the repo has some.
-    chat.send(repoId, "Anything?", bare.id);
+    chat.send(repoChatScope(repoId, bare.id), "Anything?");
     await idle(repoId, bare.id);
     expect(adapter.calls[2]?.options.permissions.readDirs).toEqual([]);
   });
@@ -418,7 +429,7 @@ describe("chat service", () => {
       freeText: "x",
     });
 
-    chat.send(repoId, "What is going on?");
+    chat.send(repoChatScope(repoId), "What is going on?");
     await idle();
     const prompt = adapter.calls[0]!.options.prompt;
     expect(prompt).toContain("## Blackwall state");
@@ -439,7 +450,7 @@ describe("chat service", () => {
       plan: "## Plan\nSwap the hash",
     });
 
-    chat.send(repoId, "Why did this fail?", failed.id);
+    chat.send(repoChatScope(repoId, failed.id), "Why did this fail?");
     await idle(repoId, failed.id);
     const prompt = adapter.calls[0]!.options.prompt;
     const focus = prompt.slice(prompt.indexOf("## Focused task"));
@@ -456,7 +467,7 @@ describe("chat service", () => {
     chat.shutdown();
     chat = createService({ memories: { relevant } });
 
-    chat.send(repoId, "Why do sessions break?", task.id);
+    chat.send(repoChatScope(repoId, task.id), "Why do sessions break?");
     await idle(repoId, task.id);
     const prompt = adapter.calls[0]!.options.prompt;
     expect(prompt).toContain("## What blackwall remembers about this repo");
@@ -470,16 +481,19 @@ describe("chat service", () => {
 
   it("keeps a task's chat apart from the repo's and publishes it with the task id", async () => {
     const task = addTask("Fix login", repoId);
-    chat.send(repoId, "Repo question");
+    chat.send(repoChatScope(repoId), "Repo question");
     await idle();
     events = [];
-    chat.send(repoId, "Task question", task.id);
+    chat.send(repoChatScope(repoId, task.id), "Task question");
     const state = await idle(repoId, task.id);
 
     expect(state.taskId).toBe(task.id);
     expect(state.messages.map((m) => m.text)).toEqual(["Task question", "Hello"]);
-    expect(chat.get(repoId).taskId).toBeNull();
-    expect(chat.get(repoId).messages.map((m) => m.text)).toEqual(["Repo question", "Hello"]);
+    expect(chat.get(repoChatScope(repoId)).taskId).toBeNull();
+    expect(chat.get(repoChatScope(repoId)).messages.map((m) => m.text)).toEqual([
+      "Repo question",
+      "Hello",
+    ]);
     expect(r.chatMessages.list(repoId, task.id)).toEqual(state.messages);
     expect(events.length).toBeGreaterThanOrEqual(2);
     expect(
@@ -493,7 +507,7 @@ describe("chat service", () => {
   it("never focuses a task in the repo's chat", async () => {
     const task = addTask("Fix login", repoId);
     r.tasks.update(task.id, { worktreePath: worktree, branch: "agent/fix-login" });
-    chat.send(repoId, "Why?");
+    chat.send(repoChatScope(repoId), "Why?");
     await idle();
     const call = adapter.calls[0]!.options;
     expect(call.prompt).not.toContain("## Focused task");
@@ -503,7 +517,7 @@ describe("chat service", () => {
   it("focuses an archived task in its own chat", async () => {
     const archived = addTask("Old work", repoId);
     r.tasks.update(archived.id, { archivedAt: new Date() });
-    chat.send(repoId, "What happened here?", archived.id);
+    chat.send(repoChatScope(repoId, archived.id), "What happened here?");
     await idle(repoId, archived.id);
     const prompt = adapter.calls[0]!.options.prompt;
     expect(prompt.slice(prompt.indexOf("## Focused task"))).toContain(`- id \`${archived.id}\``);
@@ -512,12 +526,12 @@ describe("chat service", () => {
   it("refuses a task of another repo or an unknown task", () => {
     const foreign = addTask("Foreign task", otherRepoId);
     for (const id of [foreign.id, "nope"]) {
-      expect(() => chat.get(repoId, id)).toThrow(TaskNotFoundError);
-      expect(() => chat.send(repoId, "Why?", id)).toThrow(TaskNotFoundError);
-      expect(() => chat.markApplied(repoId, "a1", id)).toThrow(TaskNotFoundError);
-      expect(() => chat.addAction(repoId, "m1", { kind: "stop-task", taskId: "t1" }, id)).toThrow(
-        TaskNotFoundError,
-      );
+      expect(() => chat.get(repoChatScope(repoId, id))).toThrow(TaskNotFoundError);
+      expect(() => chat.send(repoChatScope(repoId, id), "Why?")).toThrow(TaskNotFoundError);
+      expect(() => chat.markApplied(repoChatScope(repoId, id), "a1")).toThrow(TaskNotFoundError);
+      expect(() =>
+        chat.addAction(repoChatScope(repoId, id), "m1", { kind: "stop-task", taskId: "t1" }),
+      ).toThrow(TaskNotFoundError);
     }
     expect(adapter.calls).toEqual([]);
     expect(r.chatMessages.list(repoId, null)).toEqual([]);
@@ -527,7 +541,7 @@ describe("chat service", () => {
     const task = addTask("Fix login", repoId);
     r.tasks.update(task.id, { worktreePath: worktree, branch: "agent/fix-login" });
 
-    chat.send(repoId, "Why did the checks fail?", task.id);
+    chat.send(repoChatScope(repoId, task.id), "Why did the checks fail?");
     await idle(repoId, task.id);
     const call = adapter.calls[0]!.options;
     expect(call.cwd).toBe(worktree);
@@ -542,7 +556,7 @@ describe("chat service", () => {
     const gone = addTask("Removed worktree", repoId);
     r.tasks.update(gone.id, { worktreePath: join(worktree, "missing"), branch: "agent/gone" });
     for (const id of [none.id, gone.id]) {
-      chat.send(repoId, "Why?", id);
+      chat.send(repoChatScope(repoId, id), "Why?");
       await idle(repoId, id);
     }
     for (const call of adapter.calls) {
@@ -556,13 +570,13 @@ describe("chat service", () => {
     const task = addTask("Fix login", repoId);
     r.tasks.update(task.id, { worktreePath: worktree, branch: "agent/fix-login" });
 
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     await idle();
-    chat.send(repoId, "Look at the task", task.id);
+    chat.send(repoChatScope(repoId, task.id), "Look at the task");
     await idle(repoId, task.id);
-    chat.send(repoId, "And the diff?", task.id);
+    chat.send(repoChatScope(repoId, task.id), "And the diff?");
     await idle(repoId, task.id);
-    chat.send(repoId, "Back to the repo");
+    chat.send(repoChatScope(repoId), "Back to the repo");
     await idle();
 
     const [, task1, task2, repo2] = adapter.calls.map((c) => c.options);
@@ -574,32 +588,32 @@ describe("chat service", () => {
     expect(repo2?.resumeSessionId).toBe("fake-1");
 
     restart();
-    chat.send(repoId, "After a restart", task.id);
+    chat.send(repoChatScope(repoId, task.id), "After a restart");
     await idle(repoId, task.id);
     expect(adapter.calls.at(-1)!.options.resumeSessionId).toBe("fake-2");
   });
 
   it("clears only the task's chat on /clear there", async () => {
     const task = addTask("Fix login", repoId);
-    chat.send(repoId, "Repo question");
+    chat.send(repoChatScope(repoId), "Repo question");
     await idle();
-    chat.send(repoId, "Task question", task.id);
+    chat.send(repoChatScope(repoId, task.id), "Task question");
     await idle(repoId, task.id);
 
-    chat.send(repoId, "/clear", task.id);
-    expect(chat.get(repoId, task.id).messages).toEqual([]);
+    chat.send(repoChatScope(repoId, task.id), "/clear");
+    expect(chat.get(repoChatScope(repoId, task.id)).messages).toEqual([]);
     expect(r.chatMessages.list(repoId, task.id)).toEqual([]);
-    expect(chat.get(repoId).messages).toHaveLength(2);
+    expect(chat.get(repoChatScope(repoId)).messages).toHaveLength(2);
     expect(r.chatMessages.list(repoId, null)).toHaveLength(2);
   });
 
   it("answers in the repo's chat and a task's at the same time", async () => {
     const task = addTask("Fix login", repoId);
     script = () => ({ hang: true });
-    chat.send(repoId, "Long repo question");
-    chat.send(repoId, "Long task question", task.id);
-    expect(chat.get(repoId).busy).toBe(true);
-    expect(chat.get(repoId, task.id).busy).toBe(true);
+    chat.send(repoChatScope(repoId), "Long repo question");
+    chat.send(repoChatScope(repoId, task.id), "Long task question");
+    expect(chat.get(repoChatScope(repoId)).busy).toBe(true);
+    expect(chat.get(repoChatScope(repoId, task.id)).busy).toBe(true);
     expect(adapter.calls).toHaveLength(2);
   });
 
@@ -621,8 +635,8 @@ describe("chat service", () => {
     chat.shutdown();
     chat = createService({ cli: slow });
     script = () => ({ hang: true });
-    chat.send(repoId, "Long question", task.id);
-    chat.send(repoId, "Repo question");
+    chat.send(repoChatScope(repoId, task.id), "Long question");
+    chat.send(repoChatScope(repoId), "Repo question");
 
     let forgotten = false;
     const forgetting = chat.forgetTask(task.id).then(() => (forgotten = true));
@@ -634,17 +648,17 @@ describe("chat service", () => {
     release();
     await forgetting;
     expect(r.chatMessages.list(repoId, task.id).map((m) => m.role)).toEqual(["user"]);
-    expect(() => chat.send(repoId, "Again", task.id)).toThrow(TaskNotFoundError);
-    expect(() => chat.get(repoId, task.id)).toThrow(TaskNotFoundError);
-    expect(chat.get(repoId).busy).toBe(true);
+    expect(() => chat.send(repoChatScope(repoId, task.id), "Again")).toThrow(TaskNotFoundError);
+    expect(() => chat.get(repoChatScope(repoId, task.id))).toThrow(TaskNotFoundError);
+    expect(chat.get(repoChatScope(repoId)).busy).toBe(true);
   });
 
   it("forgetTask is a no-op for a task without a chat", async () => {
     const task = addTask("Fix login", repoId);
     await chat.forgetTask(task.id);
-    expect(() => chat.get(repoId, task.id)).toThrow(TaskNotFoundError);
+    expect(() => chat.get(repoChatScope(repoId, task.id))).toThrow(TaskNotFoundError);
     chat.reset();
-    expect(chat.get(repoId, task.id).messages).toEqual([]);
+    expect(chat.get(repoChatScope(repoId, task.id)).messages).toEqual([]);
   });
 
   it("lists the open questions of a task at the questions gate", async () => {
@@ -657,7 +671,7 @@ describe("chat service", () => {
     r.grillQuestions.answer(done.id, "exports/", "user");
     r.grillQuestions.create({ taskId: grilled.id, question: "Planner's to answer" });
 
-    chat.send(repoId, "What should I answer?", grilled.id);
+    chat.send(repoChatScope(repoId, grilled.id), "What should I answer?");
     await idle(repoId, grilled.id);
     const prompt = adapter.calls[0]!.options.prompt;
     expect(prompt).toContain(`  - question \`${open.id}\`: Zip or tar?`);
@@ -676,7 +690,7 @@ describe("chat service", () => {
         ],
       },
     });
-    chat.send(repoId, "Plan it");
+    chat.send(repoChatScope(repoId), "Plan it");
     const state = await idle();
     const reply = state.messages[1]!;
     expect(reply.actions).toMatchObject([
@@ -694,7 +708,7 @@ describe("chat service", () => {
 
   it("falls back to the text when the structured output is missing or invalid", async () => {
     script = () => ({ text: "Plain answer", structured: { reply: 3 } });
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     const state = await idle();
     expect(state.messages[1]).toMatchObject({
       role: "assistant",
@@ -705,29 +719,29 @@ describe("chat service", () => {
 
   it("refuses a message while answering, but /clear aborts and drops the late result", async () => {
     script = () => ({ hang: true });
-    chat.send(repoId, "Long question");
-    expect(chat.get(repoId).busy).toBe(true);
-    expect(() => chat.send(repoId, "Another")).toThrow(ChatBusyError);
+    chat.send(repoChatScope(repoId), "Long question");
+    expect(chat.get(repoChatScope(repoId)).busy).toBe(true);
+    expect(() => chat.send(repoChatScope(repoId), "Another")).toThrow(ChatBusyError);
 
-    const cleared = chat.send(repoId, " /clear ");
+    const cleared = chat.send(repoChatScope(repoId), " /clear ");
     expect(cleared).toMatchObject({ busy: false, activity: null, draft: null, messages: [] });
     await new Promise((resolve) => setImmediate(resolve));
-    expect(chat.get(repoId).messages).toEqual([]);
+    expect(chat.get(repoChatScope(repoId)).messages).toEqual([]);
     expect(adapter.calls[0]!.options.signal?.aborted).toBe(true);
 
     // A fresh session after the clear.
     script = () => ({ structured: { reply: "Fresh", actions: [] } });
-    chat.send(repoId, "Again");
+    chat.send(repoChatScope(repoId), "Again");
     await idle();
     expect(adapter.calls[1]!.options.resumeSessionId).toBeUndefined();
   });
 
   it("retries a lost session once without resuming", async () => {
-    chat.send(repoId, "First");
+    chat.send(repoChatScope(repoId), "First");
     await idle();
     script = (call) =>
       call === 1 ? { missingSession: true } : { structured: { reply: "Back", actions: [] } };
-    chat.send(repoId, "Second");
+    chat.send(repoChatScope(repoId), "Second");
     const state = await idle();
     expect(adapter.calls.map((c) => c.options.resumeSessionId)).toEqual([
       undefined,
@@ -739,12 +753,12 @@ describe("chat service", () => {
 
   it("turns a failure or a usage limit into an error message", async () => {
     script = () => ({ fail: "CLI crashed" });
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     let state = await idle();
     expect(state.messages.at(-1)).toMatchObject({ role: "error", text: "CLI crashed" });
 
     script = () => ({ rateLimit: { resetsAt: "2026-10-14T12:00:00.000Z" } });
-    chat.send(repoId, "Hi again");
+    chat.send(repoChatScope(repoId), "Hi again");
     state = await idle();
     expect(state.messages.at(-1)?.role).toBe("error");
     expect(state.messages.at(-1)?.text).toContain("usage limit until 2026-10-14T12:00:00.000Z");
@@ -752,7 +766,7 @@ describe("chat service", () => {
   });
 
   it("publishes chat.upserted for the repo", async () => {
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     await idle();
     expect(events.length).toBeGreaterThanOrEqual(2);
     expect(
@@ -764,29 +778,31 @@ describe("chat service", () => {
     script = () => ({
       structured: { reply: "Ok", actions: [{ kind: "resume-task", taskId: "t1" }] },
     });
-    chat.send(repoId, "Resume it");
+    chat.send(repoChatScope(repoId), "Resume it");
     const actionId = (await idle()).messages[1]!.actions[0]!.id;
     events = [];
 
-    const applied = chat.markApplied(repoId, actionId);
+    const applied = chat.markApplied(repoChatScope(repoId), actionId);
     const appliedAt = applied.messages[1]!.actions[0]!.appliedAt;
     expect(appliedAt).not.toBeNull();
     expect(events).toEqual([{ type: "chat.upserted", payload: { chat: applied } }]);
 
-    const again = chat.markApplied(repoId, actionId);
+    const again = chat.markApplied(repoChatScope(repoId), actionId);
     expect(again.messages[1]!.actions[0]!.appliedAt).toBe(appliedAt);
 
-    expect(() => chat.markApplied(repoId, "nope")).toThrow(ChatActionNotFoundError);
-    chat.send(repoId, "/clear");
-    expect(() => chat.markApplied(repoId, actionId)).toThrow(ChatActionNotFoundError);
+    expect(() => chat.markApplied(repoChatScope(repoId), "nope")).toThrow(ChatActionNotFoundError);
+    chat.send(repoChatScope(repoId), "/clear");
+    expect(() => chat.markApplied(repoChatScope(repoId), actionId)).toThrow(
+      ChatActionNotFoundError,
+    );
   });
 
   it("adds an action to an assistant message, stores it and publishes it", async () => {
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     const [user, assistant] = (await idle()).messages;
     events = [];
 
-    const state = chat.addAction(repoId, assistant!.id, {
+    const state = chat.addAction(repoChatScope(repoId), assistant!.id, {
       kind: "create-task",
       title: "T",
       description: "D",
@@ -799,26 +815,38 @@ describe("chat service", () => {
     expect(r.chatMessages.list(repoId, null)).toEqual(state.messages);
 
     restart();
-    expect(chat.get(repoId).messages).toEqual(state.messages);
-    const applied = chat.markApplied(repoId, action.id);
+    expect(chat.get(repoChatScope(repoId)).messages).toEqual(state.messages);
+    const applied = chat.markApplied(repoChatScope(repoId), action.id);
     expect(applied.messages[1]!.actions[0]!.appliedAt).not.toBeNull();
 
     const proposal = { kind: "stop-task", taskId: "t1" } as const;
-    expect(() => chat.addAction(repoId, "nope", proposal)).toThrow(ChatMessageNotFoundError);
-    expect(() => chat.addAction(repoId, user!.id, proposal)).toThrow(ChatMessageNotFoundError);
-    expect(() => chat.addAction("nope", assistant!.id, proposal)).toThrow(RepoNotFoundError);
-    chat.send(repoId, "/clear");
-    expect(() => chat.addAction(repoId, assistant!.id, proposal)).toThrow(ChatMessageNotFoundError);
+    expect(() => chat.addAction(repoChatScope(repoId), "nope", proposal)).toThrow(
+      ChatMessageNotFoundError,
+    );
+    expect(() => chat.addAction(repoChatScope(repoId), user!.id, proposal)).toThrow(
+      ChatMessageNotFoundError,
+    );
+    expect(() => chat.addAction(repoChatScope("nope"), assistant!.id, proposal)).toThrow(
+      RepoNotFoundError,
+    );
+    chat.send(repoChatScope(repoId), "/clear");
+    expect(() => chat.addAction(repoChatScope(repoId), assistant!.id, proposal)).toThrow(
+      ChatMessageNotFoundError,
+    );
   });
 
   it("keeps an action added while a turn runs", async () => {
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     const assistantId = (await idle()).messages[1]!.id;
     script = () => ({ structured: { reply: "Later", actions: [] } });
-    chat.send(repoId, "More");
-    expect(chat.get(repoId).busy).toBe(true);
+    chat.send(repoChatScope(repoId), "More");
+    expect(chat.get(repoChatScope(repoId)).busy).toBe(true);
 
-    chat.addAction(repoId, assistantId, { kind: "create-task", title: "T", description: "D" });
+    chat.addAction(repoChatScope(repoId), assistantId, {
+      kind: "create-task",
+      title: "T",
+      description: "D",
+    });
     const state = await idle();
     expect(state.messages.map((m) => m.text)).toEqual(["Hi", "Hello", "More", "Later"]);
     expect(state.messages[1]!.actions).toMatchObject([{ kind: "create-task", title: "T" }]);
@@ -826,23 +854,23 @@ describe("chat service", () => {
   });
 
   it("reset aborts running answers and reloads every chat from the database", async () => {
-    chat.send(otherRepoId, "Hi");
+    chat.send(repoChatScope(otherRepoId), "Hi");
     await idle(otherRepoId);
     script = () => ({ hang: true });
-    chat.send(repoId, "Long question");
+    chat.send(repoChatScope(repoId), "Long question");
 
     // Stands in for a data import replacing the stored rows.
     r.chatMessages.deleteConversation(otherRepoId, null);
     chat.reset();
     await new Promise((resolve) => setImmediate(resolve));
     expect(adapter.calls[1]!.options.signal?.aborted).toBe(true);
-    expect(chat.get(repoId)).toMatchObject({ busy: false });
-    expect(chat.get(repoId).messages).toEqual(r.chatMessages.list(repoId, null));
-    expect(chat.get(otherRepoId).messages).toEqual([]);
+    expect(chat.get(repoChatScope(repoId))).toMatchObject({ busy: false });
+    expect(chat.get(repoChatScope(repoId)).messages).toEqual(r.chatMessages.list(repoId, null));
+    expect(chat.get(repoChatScope(otherRepoId)).messages).toEqual([]);
 
     // The next message starts a fresh session.
     script = () => ({ structured: { reply: "Fresh", actions: [] } });
-    chat.send(otherRepoId, "Again");
+    chat.send(repoChatScope(otherRepoId), "Again");
     await idle(otherRepoId);
     expect(adapter.calls[2]!.options.resumeSessionId).toBeUndefined();
   });
@@ -851,7 +879,7 @@ describe("chat service", () => {
     script = () => ({
       structured: { reply: "Done", actions: [{ kind: "resume-task", taskId: "t1" }] },
     });
-    chat.send(repoId, "Resume it");
+    chat.send(repoChatScope(repoId), "Resume it");
     const state = await idle();
     expect(r.chatMessages.list(repoId, null)).toEqual(state.messages);
     expect(r.chatMessages.latestSession(repoId, null)).toEqual({
@@ -864,15 +892,15 @@ describe("chat service", () => {
     script = () => ({
       structured: { reply: "Ok", actions: [{ kind: "resume-task", taskId: "t1" }] },
     });
-    chat.send(repoId, "Resume it");
+    chat.send(repoChatScope(repoId), "Resume it");
     const actionId = (await idle()).messages[1]!.actions[0]!.id;
-    const applied = chat.markApplied(repoId, actionId);
+    const applied = chat.markApplied(repoChatScope(repoId), actionId);
 
     restart();
-    expect(chat.get(repoId).messages).toEqual(applied.messages);
-    expect(chat.get(repoId).messages[1]!.actions[0]!.appliedAt).not.toBeNull();
+    expect(chat.get(repoChatScope(repoId)).messages).toEqual(applied.messages);
+    expect(chat.get(repoChatScope(repoId)).messages[1]!.actions[0]!.appliedAt).not.toBeNull();
 
-    chat.send(repoId, "And now?");
+    chat.send(repoChatScope(repoId), "And now?");
     await idle();
     const call = adapter.calls[1]!.options;
     expect(call.resumeSessionId).toBe("fake-1");
@@ -880,22 +908,22 @@ describe("chat service", () => {
   });
 
   it("deletes the stored conversation on /clear", async () => {
-    chat.send(repoId, "Hi");
+    chat.send(repoChatScope(repoId), "Hi");
     await idle();
-    chat.send(otherRepoId, "Other");
+    chat.send(repoChatScope(otherRepoId), "Other");
     await idle(otherRepoId);
 
     script = () => ({ hang: true });
-    chat.send(repoId, "Long question");
-    chat.send(repoId, "/clear");
+    chat.send(repoChatScope(repoId), "Long question");
+    chat.send(repoChatScope(repoId), "/clear");
     await new Promise((resolve) => setImmediate(resolve));
     expect(r.chatMessages.list(repoId, null)).toEqual([]);
     expect(r.chatMessages.list(otherRepoId, null)).toHaveLength(2);
 
     restart();
-    expect(chat.get(repoId).messages).toEqual([]);
+    expect(chat.get(repoChatScope(repoId)).messages).toEqual([]);
     script = () => ({ structured: { reply: "Fresh", actions: [] } });
-    chat.send(repoId, "Again");
+    chat.send(repoChatScope(repoId), "Again");
     await idle();
     expect(adapter.calls.at(-1)!.options.resumeSessionId).toBeUndefined();
     expect(adapter.calls.at(-1)!.options.prompt).not.toContain("## Earlier conversation");
@@ -907,16 +935,16 @@ describe("chat service", () => {
       call === 1
         ? { fail: "CLI crashed" }
         : { structured: { reply: `Answer ${call}`, actions: [] } };
-    chat.send(repoId, "Question 0");
+    chat.send(repoChatScope(repoId), "Question 0");
     await idle();
-    chat.send(repoId, "Question 1");
+    chat.send(repoChatScope(repoId), "Question 1");
     await idle();
-    chat.send(repoId, "Question 2");
+    chat.send(repoChatScope(repoId), "Question 2");
     await idle();
 
     r.repos.update(repoId, { defaultCli: "copilot" });
     restart({ historyLimit: 2 });
-    chat.send(repoId, "Question 3");
+    chat.send(repoChatScope(repoId), "Question 3");
     await idle();
     const call = adapter.calls.at(-1)!.options;
     expect(call.resumeSessionId).toBeUndefined();
@@ -932,11 +960,11 @@ describe("chat service", () => {
   });
 
   it("replays the conversation when a lost session is retried", async () => {
-    chat.send(repoId, "First");
+    chat.send(repoChatScope(repoId), "First");
     await idle();
     script = (call) =>
       call === 1 ? { missingSession: true } : { structured: { reply: "Back", actions: [] } };
-    chat.send(repoId, "Second");
+    chat.send(repoChatScope(repoId), "Second");
     await idle();
     const [, resumed, retried] = adapter.calls.map((c) => c.options.prompt);
     expect(resumed).not.toContain("## Earlier conversation");
@@ -946,7 +974,232 @@ describe("chat service", () => {
   });
 
   it("throws for an unknown repo", () => {
-    expect(() => chat.get("missing")).toThrow(RepoNotFoundError);
-    expect(() => chat.send("missing", "Hi")).toThrow(RepoNotFoundError);
+    expect(() => chat.get(repoChatScope("missing"))).toThrow(RepoNotFoundError);
+    expect(() => chat.send(repoChatScope("missing"), "Hi")).toThrow(RepoNotFoundError);
+  });
+});
+
+describe("exploration chats", () => {
+  const scopeOf = (explorationId: string): ChatScope => ({ kind: "exploration", explorationId });
+
+  function explore(repoIds: string[], title = DEFAULT_EXPLORATION_TITLE) {
+    const row = r.explorations.insert({ title, repoIds });
+    return { row, scope: scopeOf(row.id) };
+  }
+
+  async function idleScope(scope: ChatScope): Promise<ChatState> {
+    for (let i = 0; i < 100 && chat.get(scope).busy; i++) await tick();
+    return chat.get(scope);
+  }
+
+  it("runs in the home repo, reads the other scope repos and lists them in the prompt", async () => {
+    const home = r.repos.create({ path: worktree, name: "web" });
+    const lib = r.repos.create({ path: tmpdir(), name: "lib" });
+    addTask("Fix login", lib.id);
+    const { row, scope } = explore([home.id, lib.id]);
+    const sent = chat.send(scope, "How do they talk?");
+    expect(sent).toMatchObject({ explorationId: row.id, taskId: null, repoId: home.id });
+    const state = await idleScope(scope);
+    expect(state.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+
+    const call = adapter.calls[0]!.options;
+    expect(call.cwd).toBe(worktree);
+    expect(call.permissions.profile).toBe("read-only");
+    expect(call.permissions.readDirs).toEqual([tmpdir()]);
+    expect(call.systemPrompt).toContain("exploration assistant");
+    expect(call.prompt).toContain(`- \`${home.id}\` web · host none (home)`);
+    expect(call.prompt).toContain("#### lib");
+    expect(call.prompt).toContain("Fix login");
+    // Nothing lands in a repo chat.
+    expect(r.chatMessages.list(home.id, null)).toEqual([]);
+  });
+
+  it("skips a removed scope repo and refuses a turn with none left", async () => {
+    const gone = r.repos.create({ path: "/code/gone", name: "gone" });
+    const { scope } = explore([gone.id, repoId]);
+    r.repos.delete(gone.id);
+    chat.send(scope, "Still there?");
+    await idleScope(scope);
+    expect(adapter.calls[0]!.options.cwd).toBe("/code/app");
+
+    const lone = r.repos.create({ path: "/code/lone", name: "lone" });
+    const { scope: orphan } = explore([lone.id]);
+    r.repos.delete(lone.id);
+    expect(() => chat.send(orphan, "Hello?")).toThrow(RepoNotFoundError);
+    expect(chat.get(orphan).messages).toEqual([]);
+  });
+
+  it("throws for an unknown exploration", () => {
+    expect(() => chat.get(scopeOf("missing"))).toThrow(ExplorationNotFoundError);
+    expect(() => chat.send(scopeOf("missing"), "Hi")).toThrow(ExplorationNotFoundError);
+  });
+
+  it("keeps only create-task, in a scope repo, with references from the scope", async () => {
+    const { scope } = explore([repoId, otherRepoId]);
+    const outside = r.repos.create({ path: "/code/outside", name: "outside" });
+    script = () => ({
+      structured: {
+        reply: "Here",
+        actions: [
+          {
+            kind: "create-task",
+            title: "In other",
+            description: "D",
+            repoId: otherRepoId,
+            referenceRepoIds: [repoId, outside.id, otherRepoId],
+          },
+          { kind: "create-task", title: "Elsewhere", description: "D", repoId: outside.id },
+          { kind: "stop-task", taskId: "t1" },
+        ],
+      },
+    });
+    chat.send(scope, "Plan it");
+    const state = await idleScope(scope);
+    const actions = state.messages.at(-1)!.actions;
+    expect(actions).toHaveLength(2);
+    expect(actions[0]).toMatchObject({
+      kind: "create-task",
+      repoId: otherRepoId,
+      referenceRepoIds: [repoId],
+    });
+    expect(actions[1]).toMatchObject({ kind: "create-task", repoId });
+    expect("referenceRepoIds" in actions[1]!).toBe(false);
+  });
+
+  it("strips the exploration fields from create-task in repo and task chats", async () => {
+    script = () => ({
+      structured: {
+        reply: "Here",
+        actions: [
+          {
+            kind: "create-task",
+            title: "T",
+            description: "D",
+            repoId: otherRepoId,
+            referenceRepoIds: [otherRepoId],
+          },
+        ],
+      },
+    });
+    chat.send(repoChatScope(repoId), "Plan it");
+    const state = await idle();
+    const action = state.messages.at(-1)!.actions[0]!;
+    expect(action).toMatchObject({ kind: "create-task", title: "T" });
+    expect("repoId" in action).toBe(false);
+    expect("referenceRepoIds" in action).toBe(false);
+  });
+
+  it("names a default exploration from its first message and bumps updatedAt on every send", async () => {
+    const { row, scope } = explore([repoId]);
+    const before = r.explorations.get(row.id)!.updatedAt.getTime();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    chat.send(scope, "How does auth work?\nAnd sessions?");
+    await idleScope(scope);
+    const named = r.explorations.get(row.id)!;
+    expect(named.title).toBe("How does auth work?");
+    expect(named.updatedAt.getTime()).toBeGreaterThan(before);
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    chat.send(scope, "Something else");
+    await idleScope(scope);
+    const again = r.explorations.get(row.id)!;
+    expect(again.title).toBe("How does auth work?");
+    expect(again.updatedAt.getTime()).toBeGreaterThan(named.updatedAt.getTime());
+
+    const { row: titled, scope: titledScope } = explore([repoId], "Mine");
+    chat.send(titledScope, "Hello");
+    await idleScope(titledScope);
+    expect(r.explorations.get(titled.id)!.title).toBe("Mine");
+  });
+
+  it("caps a title from a long first line", () => {
+    const title = explorationTitleFrom("x".repeat(MAX_TITLE_CHARS + 10));
+    expect(title).toHaveLength(MAX_TITLE_CHARS);
+    expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("reports busy from memory only", async () => {
+    const { scope } = explore([repoId]);
+    expect(chat.isBusy(scope)).toBe(false);
+    script = () => ({ hang: true });
+    chat.send(scope, "Long");
+    expect(chat.isBusy(scope)).toBe(true);
+    expect(chat.isBusy(repoChatScope(repoId))).toBe(false);
+  });
+
+  it("forgetExploration aborts the running turn and refuses new ones", async () => {
+    const { row, scope } = explore([repoId]);
+    script = () => ({ hang: true });
+    chat.send(scope, "Long");
+    await chat.forgetExploration(row.id);
+    expect(adapter.calls[0]!.options.signal?.aborted).toBe(true);
+    expect(chat.isBusy(scope)).toBe(false);
+    expect(r.explorations.get(row.id)!.unread).toBe(false);
+    expect(() => chat.send(scope, "Again")).toThrow(ExplorationNotFoundError);
+  });
+
+  it("marks unread after a reply and after a failed turn", async () => {
+    const { row, scope } = explore([repoId]);
+    const seen: boolean[] = [];
+    const from = events.length;
+    chat.send(scope, "Hi");
+    await idleScope(scope);
+    expect(r.explorations.get(row.id)!.unread).toBe(true);
+    // The flag is set before the turn's final busy: false goes out.
+    for (const e of events.slice(from)) {
+      if (
+        e.type === "chat.upserted" &&
+        e.payload.chat.explorationId === row.id &&
+        !e.payload.chat.busy
+      ) {
+        seen.push(r.explorations.get(row.id)!.unread);
+      }
+    }
+    expect(seen.at(-1)).toBe(true);
+
+    r.explorations.setUnread(row.id, false);
+    script = () => ({ fail: "CLI crashed" });
+    chat.send(scope, "Again");
+    const state = await idleScope(scope);
+    expect(state.messages.at(-1)!.role).toBe("error");
+    expect(r.explorations.get(row.id)!.unread).toBe(true);
+  });
+
+  it("does not mark unread when /clear aborts the turn", async () => {
+    const { row, scope } = explore([repoId]);
+    script = () => ({ hang: true });
+    chat.send(scope, "Long");
+    chat.send(scope, "/clear");
+    for (let i = 0; i < 5; i++) await tick();
+    expect(r.explorations.get(row.id)!.unread).toBe(false);
+    expect(r.explorationMessages.list(row.id)).toEqual([]);
+  });
+
+  it("never marks an exploration unread from a repo or task chat", async () => {
+    const { row } = explore([repoId]);
+    const task = addTask("Fix login", repoId);
+    chat.send(repoChatScope(repoId), "Hi");
+    await idle();
+    chat.send(repoChatScope(repoId, task.id), "Hi");
+    await idle(repoId, task.id);
+    expect(r.explorations.get(row.id)!.unread).toBe(false);
+  });
+
+  it("marks applied and adds actions on the exploration's messages", async () => {
+    const { row, scope } = explore([repoId]);
+    script = () => ({
+      structured: {
+        reply: "Here",
+        actions: [{ kind: "create-task", title: "T", description: "D" }],
+      },
+    });
+    chat.send(scope, "Plan it");
+    const state = await idleScope(scope);
+    const reply = state.messages.at(-1)!;
+    chat.markApplied(scope, reply.actions[0]!.id);
+    chat.addAction(scope, reply.id, { kind: "create-task", title: "More", description: "D" });
+    const stored = r.explorationMessages.list(row.id).at(-1)!;
+    expect(stored.actions[0]!.appliedAt).not.toBeNull();
+    expect(stored.actions.map((a) => a.kind === "create-task" && a.title)).toEqual(["T", "More"]);
   });
 });

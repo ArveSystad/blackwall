@@ -70,6 +70,7 @@ beforeEach(() => {
   sendChat = vi.fn((id: string, _text: string, taskId?: string): ChatState => ({
     repoId: id,
     taskId: taskId ?? null,
+    explorationId: null,
     busy: true,
     activity: null,
     draft: null,
@@ -123,7 +124,7 @@ function tokenOf(call = 0): string {
 async function liveTurn(
   text = "do it",
   repo = repoId,
-  context: { clientId?: string; taskId?: string } = {},
+  context: { clientId?: string; taskId?: string; discover?: boolean; explorationId?: string } = {},
 ): Promise<VoiceTurnAccess> {
   script = () => ({ hang: true });
   voice.command(repo, text, context);
@@ -235,7 +236,13 @@ describe("voice turns", () => {
     voice.command(repoId, "hi");
     // The fake run settles on a later tick; the token is live until then.
     const token = tokenOf();
-    expect(voice.authorize(token)).toEqual({ token, repoId, focusTaskId: null });
+    expect(voice.authorize(token)).toEqual({
+      token,
+      repoId,
+      focusTaskId: null,
+      discover: false,
+      focusExplorationId: null,
+    });
     expect(voice.authorize("wrong")).toBeNull();
     expect(voice.authorize(undefined)).toBeNull();
     await idle();
@@ -567,6 +574,68 @@ describe("send_chat_message", () => {
       new VoiceToolError("The chat is still answering"),
     );
     expect(voice.state().actions).toEqual([]);
+  });
+});
+
+describe("send_chat_message in Discover", () => {
+  let sendExplorationChat: ReturnType<
+    typeof vi.fn<(explorationId: string, text: string) => ChatState>
+  >;
+
+  beforeEach(() => {
+    sendExplorationChat = vi.fn((explorationId: string): ChatState => ({
+      repoId,
+      taskId: null,
+      explorationId,
+      busy: true,
+      activity: null,
+      draft: null,
+      messages: [],
+    }));
+    voice.shutdown();
+    voice = makeVoice({ explorations: r.explorations, sendExplorationChat });
+  });
+
+  it("writes to the open exploration and opens no chat panel", async () => {
+    const exploration = r.explorations.insert({ title: "Auth flow", repoIds: [repoId] });
+    const access = await liveTurn("ask it", repoId, {
+      discover: true,
+      explorationId: exploration.id,
+    });
+    expect(access).toMatchObject({ discover: true, focusExplorationId: exploration.id });
+    expect(await voice.callTool(access, "send_chat_message", { text: "How?" })).toBe(
+      "Sent the message to the exploration 'Auth flow'.",
+    );
+    expect(sendExplorationChat).toHaveBeenCalledWith(exploration.id, "How?");
+    expect(sendChat).not.toHaveBeenCalled();
+    expect(voice.state().actions).toEqual([]);
+    expect(adapter.calls[0]!.options.prompt).toContain("- open exploration: Auth flow");
+  });
+
+  it("asks to start an exploration on the start state", async () => {
+    const access = await liveTurn("ask it", repoId, { discover: true });
+    await expect(voice.callTool(access, "send_chat_message", { text: "How?" })).rejects.toThrow(
+      new VoiceToolError("Start an exploration first: type the first question in Discover"),
+    );
+    expect(sendChat).not.toHaveBeenCalled();
+    expect(sendExplorationChat).not.toHaveBeenCalled();
+  });
+
+  it("drops an unknown exploration", async () => {
+    const access = await liveTurn("ask it", repoId, { discover: true, explorationId: "gone" });
+    expect(access.focusExplorationId).toBeNull();
+    await expect(voice.callTool(access, "send_chat_message", { text: "How?" })).rejects.toThrow(
+      "Start an exploration first",
+    );
+  });
+
+  it("ignores the exploration outside Discover", async () => {
+    const exploration = r.explorations.insert({ title: "Auth flow", repoIds: [repoId] });
+    const access = await liveTurn("ask it", repoId, { explorationId: exploration.id });
+    expect(access).toMatchObject({ discover: false, focusExplorationId: null });
+    await voice.callTool(access, "send_chat_message", { text: "How?" });
+    expect(sendChat).toHaveBeenCalledWith(repoId, "How?");
+    expect(sendExplorationChat).not.toHaveBeenCalled();
   });
 });
 

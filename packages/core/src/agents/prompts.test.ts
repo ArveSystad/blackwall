@@ -5,6 +5,8 @@ import {
   CHAT_HISTORY_ENTRY_CHARS,
   chatStatePrompt,
   chatSystemPrompt,
+  exploreStatePrompt,
+  exploreSystemPrompt,
   findingsContract,
   MEMORIES_PROMPT_CHARS,
   memoriesPromptSection,
@@ -546,5 +548,88 @@ describe("voice prompts", () => {
     });
     expect(prompt).toContain("- gate: plan-approval");
     expect(prompt).not.toContain("Questions open for you");
+  });
+});
+
+describe("voice prompts in Discover", () => {
+  const base = {
+    text: "ask how auth works",
+    backlog: [],
+    runner: { enabled: true, global: true },
+    draft: null,
+    repos: [],
+    selectedRepoId: "r1",
+    focus: null,
+    waiting: [],
+  };
+
+  it("names the open exploration", () => {
+    const prompt = voiceCommandPrompt({ ...base, discover: true, exploration: { title: "Auth" } });
+    expect(prompt).toContain("The user is in Discover");
+    expect(prompt).toContain("- open exploration: Auth");
+  });
+
+  it("says when no exploration is open, and adds nothing outside Discover", () => {
+    expect(voiceCommandPrompt({ ...base, discover: true, exploration: null })).toContain(
+      "the user is starting a new one",
+    );
+    expect(voiceCommandPrompt(base)).not.toContain("### Discover");
+  });
+});
+
+describe("exploration prompts", () => {
+  const task = {
+    id: "t1",
+    title: "Fix login",
+    origin: { kind: "free-text" as const },
+    mode: null,
+    status: "running" as const,
+    stage: "implement" as const,
+    gate: null,
+    error: null,
+    shortSummary: null,
+  };
+
+  it("lists the scope with home first, then each repo's tasks and backlog", () => {
+    const prompt = exploreStatePrompt({
+      repos: [
+        { id: "r1", name: "web", host: "github.com", tasks: [task], backlog: [] },
+        {
+          id: "r2",
+          name: "api",
+          host: null,
+          tasks: [],
+          backlog: [{ id: "b1", title: "Rate limit", status: "waiting", freeText: "" }],
+        },
+      ],
+      text: "How does login reach the api?",
+    });
+    expect(prompt).toContain(
+      "### Scope\n\n- `r1` web · host github.com (home)\n- `r2` api · host none\n",
+    );
+    expect(prompt.indexOf("#### web")).toBeLessThan(prompt.indexOf("- `t1` Fix login"));
+    expect(prompt.indexOf("#### api")).toBeLessThan(prompt.indexOf("- `b1` Rate limit"));
+    expect(prompt.indexOf("- `t1` Fix login")).toBeLessThan(prompt.indexOf("#### api"));
+    expect(prompt.endsWith("## Message\n\nHow does login reach the api?")).toBe(true);
+    expect(prompt).not.toContain("## Earlier conversation");
+  });
+
+  it("replays history on a fresh session", () => {
+    const prompt = exploreStatePrompt({
+      repos: [{ id: "r1", name: "web", host: null, tasks: [], backlog: [] }],
+      text: "And then?",
+      history: [{ role: "user", text: "Hi" }],
+    });
+    expect(prompt).toContain("## Earlier conversation\n\n**User:** Hi");
+  });
+
+  it("offers only create-task, with a scope repo and references", () => {
+    const prompt = exploreSystemPrompt([{ name: "api", path: "/code/api" }]);
+    expect(prompt).toContain("`create-task` `{ title, description, repoId?, referenceRepoIds? }`");
+    expect(prompt).toContain("Propose no other action kind");
+    expect(prompt).not.toContain("`message-task`");
+    expect(prompt).not.toContain("`update-repo-env`");
+    expect(prompt).toContain("## Illustrations");
+    expect(prompt).toContain("/code/api");
   });
 });

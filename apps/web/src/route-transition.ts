@@ -20,16 +20,24 @@ const GRID_VIEW_KEYS = new Set(["", "tasks", "repos", "reviews", "issues", "pull
 
 /**
  * The View Transition types for a navigation, or `false` to commit it without one. Skips the
- * wipe on first load (`from` undefined), under reduced motion, whenever both paths share a
- * view (task to task, Settings sections, the Backlog repo, search-param changes and refetches),
- * and between grid views.
+ * wipe on first load (`from` undefined) and under reduced motion. Switching between Work and
+ * Discover (`fromDiscover` / `toDiscover`) wipes like any top-level view change; within Discover
+ * nothing wipes, neither switching exploration nor the hidden Work route changing underneath.
+ * Within Work it skips whenever both paths share a view (task to task, Settings sections, the
+ * Backlog repo, search-param changes and refetches), and between grid views.
  */
 export function routeTransitionTypes(
   from: string | undefined,
   to: string,
   reducedMotion: boolean,
+  {
+    fromDiscover = false,
+    toDiscover = false,
+  }: { fromDiscover?: boolean; toDiscover?: boolean } = {},
 ): string[] | false {
   if (from === undefined || reducedMotion) return false;
+  if (fromDiscover !== toDiscover) return [ROUTE_TRANSITION_TYPE];
+  if (fromDiscover && toDiscover) return false;
   const fromKey = routeViewKey(from);
   const toKey = routeViewKey(to);
   if (fromKey === toKey) return false;

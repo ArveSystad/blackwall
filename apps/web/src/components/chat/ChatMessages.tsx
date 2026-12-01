@@ -1,10 +1,10 @@
 import type { ChatMessage, ChatState, Task } from "@blackwall/shared";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { addChatAction } from "../../api";
+import { addChatAction, type ChatTarget } from "../../api";
 import { canTurnIntoTask, turnIntoTaskProposal } from "../../chat";
 import { cn } from "../../lib/utils";
-import { queryKeys } from "../../query";
+import { chatKeyOf } from "../../query";
 import { errorMessage } from "../../settings-forms";
 import { Markdown } from "../Markdown";
 import { Button } from "../ui/button";
@@ -41,8 +41,9 @@ export function DraftMessage({
 
 export function MessageItem({
   message,
+  target,
   repoId,
-  taskId,
+  scopeRepoIds,
   tasks,
   needsId,
   fadeIn,
@@ -50,9 +51,12 @@ export function MessageItem({
   onGrow,
 }: {
   message: ChatMessage;
+  /** The conversation the message is in. */
+  target: ChatTarget;
+  /** The conversation's repo: the repo's or task's, or an exploration's home. */
   repoId: string;
-  /** The task whose conversation this is; undefined for the repo chat. */
-  taskId: string | undefined;
+  /** An exploration's repos, home first; undefined for a repo or task chat. */
+  scopeRepoIds?: readonly string[] | undefined;
   tasks: readonly Task[];
   needsId: string | null;
   fadeIn: boolean;
@@ -85,8 +89,9 @@ export function MessageItem({
       return (
         <AssistantMessage
           message={message}
+          target={target}
           repoId={repoId}
-          taskId={taskId}
+          scopeRepoIds={scopeRepoIds}
           tasks={tasks}
           needsId={needsId}
           streamFrom={streamFrom}
@@ -102,16 +107,18 @@ export function MessageItem({
  */
 function AssistantMessage({
   message,
+  target,
   repoId,
-  taskId,
+  scopeRepoIds,
   tasks,
   needsId,
   streamFrom,
   onGrow,
 }: {
   message: ChatMessage;
+  target: ChatTarget;
   repoId: string;
-  taskId: string | undefined;
+  scopeRepoIds: readonly string[] | undefined;
   tasks: readonly Task[];
   needsId: string | null;
   streamFrom: number | null;
@@ -140,14 +147,14 @@ function AssistantMessage({
           <ActionCard
             key={action.id}
             action={action}
+            target={target}
             repoId={repoId}
-            taskId={taskId}
             tasks={tasks}
             needs={action.id === needsId}
           />
         ))}
       {frame === null && canTurnIntoTask(message) && (
-        <TurnIntoTaskButton message={message} repoId={repoId} taskId={taskId} />
+        <TurnIntoTaskButton message={message} target={target} scopeRepoIds={scopeRepoIds} />
       )}
     </div>
   );
@@ -156,25 +163,26 @@ function AssistantMessage({
 /** Adds a pre-filled `create-task` card to an assistant reply; the card applies like any other. */
 function TurnIntoTaskButton({
   message,
-  repoId,
-  taskId,
+  target,
+  scopeRepoIds,
 }: {
   message: ChatMessage;
-  repoId: string;
-  taskId: string | undefined;
+  target: ChatTarget;
+  /** An exploration's repos: the task goes to home and reads the others. */
+  scopeRepoIds: readonly string[] | undefined;
 }) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function onClick() {
-    const proposal = turnIntoTaskProposal(message);
+    const proposal = turnIntoTaskProposal(message, scopeRepoIds);
     if (!proposal) return;
     setPending(true);
     setError(null);
     try {
-      const next = await addChatAction(repoId, message.id, proposal, taskId);
-      queryClient.setQueryData<ChatState>(queryKeys.chat(repoId, taskId), next);
+      const next = await addChatAction(target, message.id, proposal);
+      queryClient.setQueryData<ChatState>(chatKeyOf(target), next);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {

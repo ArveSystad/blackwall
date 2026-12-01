@@ -1,8 +1,9 @@
 import { voiceHotkeyLabel, type VoiceState } from "@blackwall/shared";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useParams, useRouterState } from "@tanstack/react-router";
 import { useEffect, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ApiError, sendVoiceCommand, transcribeVoice } from "../api";
+import { explorationOfSearch, isDiscoverSearch } from "../discover";
 import { isMac } from "../keyboard";
 import { cn } from "../lib/utils";
 import { reposQuery, settingsQuery, voiceQuery, voiceStatusQuery } from "../query";
@@ -43,6 +44,10 @@ export function PushToTalk({ className }: { className?: string }) {
   const repos = useQuery(reposQuery);
   const repo = resolveSelectedRepo(useSelectedRepoId(), repos.data);
   const { taskId } = useParams({ strict: false });
+  // In Discover voice goes to the open exploration, never to the task open underneath in Work.
+  const search = useRouterState({ select: (s) => s.location.search });
+  const discover = isDiscoverSearch(search);
+  const explorationId = explorationOfSearch(search);
   const status = useQuery(voiceStatusQuery);
   const voice = useQuery(voiceQuery);
   const settings = useQuery(settingsQuery);
@@ -71,7 +76,11 @@ export function PushToTalk({ className }: { className?: string }) {
         return;
       }
       setPhase("sending");
-      await sendVoiceCommand(repo.id, text, { taskId });
+      await sendVoiceCommand(
+        repo.id,
+        text,
+        discover ? { discover: true, explorationId } : { taskId },
+      );
     } catch (cause) {
       setNotice(
         cause instanceof ApiError && cause.status === 409

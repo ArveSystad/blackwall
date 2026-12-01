@@ -76,18 +76,31 @@ describe("windowExitTarget", () => {
   });
 });
 
+/** The entry a navigation came from; its key does not matter unless the path is the same. */
+const from = (pathname: string, key = `from:${pathname}`) => at(pathname, key);
+
 describe("recordWindowOrigin", () => {
+  it("keeps the origin across a search-only change, such as Discover and back", () => {
+    recordWindowOrigin(from("/repos/abc/backlog"), at("/tasks/x", "d1"));
+    // Work → Discover: same path, new entry.
+    recordWindowOrigin(at("/tasks/x", "d1"), at("/tasks/x", "d2"));
+    // Discover → Work: same path again.
+    recordWindowOrigin(at("/tasks/x", "d2"), at("/tasks/x", "d3"));
+    expect(windowOriginFor("d2")).toEqual(backlog);
+    expect(windowOriginFor("d3")).toEqual(backlog);
+  });
+
   it("records the Backlog a task was opened from", () => {
-    recordWindowOrigin("/repos/abc/backlog", at("/tasks/x", "k1"));
+    recordWindowOrigin(from("/repos/abc/backlog"), at("/tasks/x", "k1"));
     expect(windowOriginFor("k1")).toEqual(backlog);
     expect(windowOriginOf(at("/tasks/x", "k1"))).toEqual(backlog);
   });
 
   it("records the list a task was opened from", () => {
-    recordWindowOrigin("/reviews", at("/tasks/x", "k9"));
-    recordWindowOrigin("/issues", at("/tasks/x", "k10"));
-    recordWindowOrigin("/pulls", at("/tasks/x", "k11"));
-    recordWindowOrigin("/active", at("/tasks/x", "k12"));
+    recordWindowOrigin(from("/reviews"), at("/tasks/x", "k9"));
+    recordWindowOrigin(from("/issues"), at("/tasks/x", "k10"));
+    recordWindowOrigin(from("/pulls"), at("/tasks/x", "k11"));
+    recordWindowOrigin(from("/active"), at("/tasks/x", "k12"));
     expect(windowOriginFor("k9")).toEqual({ to: "/reviews" });
     expect(windowOriginFor("k10")).toEqual({ to: "/issues" });
     expect(windowOriginFor("k11")).toEqual({ to: "/pulls" });
@@ -95,8 +108,8 @@ describe("recordWindowOrigin", () => {
   });
 
   it("records no origin from the grid, another task or a first load", () => {
-    recordWindowOrigin("/", at("/tasks/x", "k2"));
-    recordWindowOrigin("/tasks/y", at("/tasks/x", "k3"));
+    recordWindowOrigin(from("/"), at("/tasks/x", "k2"));
+    recordWindowOrigin(from("/tasks/y"), at("/tasks/x", "k3"));
     recordWindowOrigin(undefined, at("/tasks/x", "k4"));
     expect(windowOriginFor("k2")).toBeNull();
     expect(windowOriginFor("k3")).toBeNull();
@@ -104,20 +117,20 @@ describe("recordWindowOrigin", () => {
   });
 
   it("keeps an entry's origin when it resolves again", () => {
-    recordWindowOrigin("/repos/abc/backlog", at("/tasks/x", "k5"));
-    recordWindowOrigin("/", at("/tasks/x", "k5"));
+    recordWindowOrigin(from("/repos/abc/backlog"), at("/tasks/x", "k5"));
+    recordWindowOrigin(from("/"), at("/tasks/x", "k5"));
     expect(windowOriginFor("k5")).toEqual(backlog);
   });
 
   it("ignores locations that are not tasks", () => {
-    recordWindowOrigin("/repos/abc/backlog", at("/", "k6"));
-    recordWindowOrigin("/repos/abc/backlog", at("/repos/def/backlog", "k7"));
+    recordWindowOrigin(from("/repos/abc/backlog"), at("/", "k6"));
+    recordWindowOrigin(from("/repos/abc/backlog"), at("/repos/def/backlog", "k7"));
     expect(windowOriginFor("k6")).toBeNull();
     expect(windowOriginFor("k7")).toBeNull();
   });
 
   it("falls back to the plain history key", () => {
-    recordWindowOrigin("/repos/abc/backlog", { pathname: "/tasks/x", state: { key: "k8" } });
+    recordWindowOrigin(from("/repos/abc/backlog"), { pathname: "/tasks/x", state: { key: "k8" } });
     expect(windowOriginFor("k8")).toEqual(backlog);
   });
 

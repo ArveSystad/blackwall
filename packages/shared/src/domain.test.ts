@@ -8,6 +8,10 @@ import {
   chatReplySchema,
   chatSendInputSchema,
   chatStateSchema,
+  MAX_TITLE_CHARS,
+  explorationPatchSchema,
+  explorationSchema,
+  newExplorationInputSchema,
   taskResumeInputSchema,
   assignedIssuesSchema,
   repoIssuesSchema,
@@ -956,6 +960,20 @@ describe("settings and inputs", () => {
     expect(post({ taskId: "" })).toBe(false);
   });
 
+  it("takes Discover and its open exploration with a voice command", () => {
+    expect(
+      voiceCommandInputSchema.parse({
+        repoId: "r1",
+        text: "hi",
+        discover: true,
+        explorationId: "e1",
+      }),
+    ).toEqual({ repoId: "r1", text: "hi", discover: true, explorationId: "e1" });
+    expect(
+      voiceCommandInputSchema.safeParse({ repoId: "r1", text: "hi", explorationId: "" }).success,
+    ).toBe(false);
+  });
+
   it("parses the voice state's client and UI actions, and refuses an unknown action", () => {
     const state = {
       busy: false,
@@ -1873,6 +1891,7 @@ describe("chat schemas", () => {
     const repoChat = {
       repoId: "r1",
       taskId: null,
+      explorationId: null,
       busy: false,
       activity: null,
       draft: null,
@@ -1881,6 +1900,19 @@ describe("chat schemas", () => {
     expect(chatStateSchema.parse(repoChat)).toEqual(repoChat);
     expect(chatStateSchema.parse({ ...repoChat, taskId: "t1" }).taskId).toBe("t1");
     expect(chatStateSchema.safeParse({ ...repoChat, taskId: undefined }).success).toBe(false);
+    expect(chatStateSchema.parse({ ...repoChat, explorationId: "e1" }).explorationId).toBe("e1");
+  });
+
+  it("takes an optional target repo and references on create-task", () => {
+    const base = { kind: "create-task", title: "Do it", description: "Why" };
+    expect(chatActionProposalSchema.parse({ ...base, repoId: "r2" })).toEqual({
+      ...base,
+      repoId: "r2",
+    });
+    expect(
+      chatActionProposalSchema.safeParse({ ...base, referenceRepoIds: ["r1", "r3"] }).success,
+    ).toBe(true);
+    expect(chatActionProposalSchema.safeParse({ ...base, repoId: "" }).success).toBe(false);
   });
 
   it("takes optional guidance when resuming a task", () => {
@@ -1893,6 +1925,7 @@ describe("chat schemas", () => {
     const state = {
       repoId: "r1",
       taskId: null,
+      explorationId: null,
       busy: false,
       activity: null,
       draft: null,
@@ -1910,6 +1943,48 @@ describe("chat schemas", () => {
     const noId = structuredClone(state);
     delete (noId.messages[0]!.actions[0] as { id?: string }).id;
     expect(chatStateSchema.safeParse(noId).success).toBe(false);
+  });
+});
+
+describe("explorations", () => {
+  const exploration = {
+    id: "e1",
+    title: "Auth flow",
+    repoIds: ["r1", "r2"],
+    busy: false,
+    unread: true,
+    createdAt: "2026-10-14T10:00:00.000Z",
+    updatedAt: "2026-10-14T10:00:00.000Z",
+  };
+
+  it("parses an exploration and needs at least one repo", () => {
+    const parsed = explorationSchema.parse(exploration);
+    expect(parsed.repoIds).toEqual(["r1", "r2"]);
+    expect(parsed.unread).toBe(true);
+    expect(explorationSchema.safeParse({ ...exploration, repoIds: [] }).success).toBe(false);
+  });
+
+  it("creates with repos and an optional first message", () => {
+    expect(newExplorationInputSchema.parse({ repoIds: ["r1"], message: " Why? " })).toEqual({
+      repoIds: ["r1"],
+      message: "Why?",
+    });
+    expect(newExplorationInputSchema.safeParse({ repoIds: [] }).success).toBe(false);
+    expect(newExplorationInputSchema.safeParse({ repoIds: ["r1"], message: " " }).success).toBe(
+      false,
+    );
+  });
+
+  it("refuses an empty title or scope in a patch", () => {
+    expect(explorationPatchSchema.parse({ title: " Auth " })).toEqual({ title: "Auth" });
+    expect(explorationPatchSchema.safeParse({ title: "  " }).success).toBe(false);
+    expect(
+      explorationPatchSchema.safeParse({ title: "x".repeat(MAX_TITLE_CHARS + 1) }).success,
+    ).toBe(false);
+    expect(explorationPatchSchema.safeParse({ repoIds: [] }).success).toBe(false);
+    expect(explorationPatchSchema.parse({ repoIds: ["r2", "r1"] })).toEqual({
+      repoIds: ["r2", "r1"],
+    });
   });
 });
 

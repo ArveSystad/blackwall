@@ -9,7 +9,7 @@ import {
   type TaskOrigin,
 } from "@blackwall/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import {
   useEffect,
   useMemo,
@@ -85,6 +85,7 @@ import { backlogTasks, withDeleting, withDeletingLinks, type Crumble } from "../
 import { useNow } from "../hooks";
 import { matchesFilter, originKey, stackLabel, statusLabel } from "../inbox";
 import { cn } from "../lib/utils";
+import { useLayerNavigate } from "../mode-layer";
 import {
   backlogQuery,
   backlogRunnerQuery,
@@ -896,7 +897,7 @@ export function Backlog({
   openItemId?: string | undefined;
 }) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const navigate = useLayerNavigate();
   const launch = useArchive();
   const repos = useQuery(reposQuery);
   const backlog = useQuery(backlogQuery(repoId));

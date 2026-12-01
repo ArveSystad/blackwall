@@ -8,6 +8,7 @@ import type {
   ChatAction,
   ChatMessage,
   Connection,
+  Exploration,
   Finding,
   FindingStatus,
   GrillAnswerer,
@@ -32,6 +33,8 @@ import {
   backlogItems,
   chatMessages,
   connections,
+  explorationMessages,
+  explorations,
   findings,
   grillQuestions,
   memories,
@@ -46,6 +49,8 @@ import {
   type NewBacklogItem,
   type NewChatMessage,
   type NewConnection,
+  type NewExploration,
+  type NewExplorationMessage,
   type NewFinding,
   type NewGrillQuestion,
   type NewMemory,
@@ -362,7 +367,9 @@ export function createBacklogItemsRepository(db: Db) {
   };
 }
 
-function toChatMessage(row: typeof chatMessages.$inferSelect): ChatMessage {
+function toChatMessage(
+  row: typeof chatMessages.$inferSelect | typeof explorationMessages.$inferSelect,
+): ChatMessage {
   return {
     id: row.id,
     role: row.role,
@@ -420,6 +427,100 @@ export function createChatMessagesRepository(db: Db) {
     },
     deleteConversation(repoId: string, taskId: string | null): void {
       db.delete(chatMessages).where(chatScope(repoId, taskId)).run();
+    },
+  };
+}
+
+/** An exploration as stored: everything but the live `busy`. */
+export type ExplorationRow = Omit<Exploration, "busy">;
+
+export function createExplorationsRepository(db: Db) {
+  return {
+    /** Newest-updated first. */
+    list(): ExplorationRow[] {
+      return db
+        .select()
+        .from(explorations)
+        .orderBy(desc(explorations.updatedAt), desc(rowid))
+        .all();
+    },
+    get(id: string): ExplorationRow | undefined {
+      return db.select().from(explorations).where(eq(explorations.id, id)).get();
+    },
+    insert(values: NewExploration): ExplorationRow {
+      return db.insert(explorations).values(values).returning().get();
+    },
+    /** Changes the title or scope; bumps `updatedAt`. */
+    update(id: string, patch: Pick<Patch<NewExploration>, "title" | "repoIds">): ExplorationRow {
+      return required(
+        db
+          .update(explorations)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(eq(explorations.id, id))
+          .returning()
+          .get(),
+        `Exploration ${id}`,
+      );
+    },
+    /** Bumps `updatedAt`, e.g. when a message is sent. */
+    touch(id: string): void {
+      db.update(explorations).set({ updatedAt: new Date() }).where(eq(explorations.id, id)).run();
+    },
+    /** Sets or clears `unread` without bumping `updatedAt`; false when there is no such exploration. */
+    setUnread(id: string, unread: boolean): boolean {
+      const row = db
+        .update(explorations)
+        .set({ unread, updatedAt: sql`${explorations.updatedAt}` })
+        .where(eq(explorations.id, id))
+        .returning({ id: explorations.id })
+        .get();
+      return row !== undefined;
+    },
+    /** Deletes it; its messages cascade. */
+    delete(id: string): void {
+      db.delete(explorations).where(eq(explorations.id, id)).run();
+    },
+  };
+}
+
+export function createExplorationMessagesRepository(db: Db) {
+  const scope = (explorationId: string) => eq(explorationMessages.explorationId, explorationId);
+  return {
+    /** The exploration's conversation, oldest first. */
+    list(explorationId: string): ChatMessage[] {
+      return db
+        .select()
+        .from(explorationMessages)
+        .where(scope(explorationId))
+        .orderBy(asc(explorationMessages.createdAt), asc(rowid))
+        .all()
+        .map(toChatMessage);
+    },
+    /** The CLI session of the conversation's newest assistant turn that recorded one. */
+    latestSession(explorationId: string): { sessionId: string; cli: AgentCli } | undefined {
+      const row = db
+        .select({ sessionId: explorationMessages.sessionId, cli: explorationMessages.cli })
+        .from(explorationMessages)
+        .where(
+          and(
+            scope(explorationId),
+            isNotNull(explorationMessages.sessionId),
+            isNotNull(explorationMessages.cli),
+          ),
+        )
+        .orderBy(desc(explorationMessages.createdAt), desc(rowid))
+        .limit(1)
+        .get();
+      return row?.sessionId && row.cli ? { sessionId: row.sessionId, cli: row.cli } : undefined;
+    },
+    insert(values: NewExplorationMessage): ChatMessage {
+      return toChatMessage(db.insert(explorationMessages).values(values).returning().get());
+    },
+    setActions(id: string, actions: ChatAction[]): void {
+      db.update(explorationMessages).set({ actions }).where(eq(explorationMessages.id, id)).run();
+    },
+    deleteConversation(explorationId: string): void {
+      db.delete(explorationMessages).where(scope(explorationId)).run();
     },
   };
 }
@@ -1017,6 +1118,8 @@ export function createRepositories(db: Db) {
     tasks: createTasksRepository(db),
     backlogItems: createBacklogItemsRepository(db),
     chatMessages: createChatMessagesRepository(db),
+    explorations: createExplorationsRepository(db),
+    explorationMessages: createExplorationMessagesRepository(db),
     runs: createRunsRepository(db),
     steps: createStepsRepository(db),
     stepEvents: createStepEventsRepository(db),

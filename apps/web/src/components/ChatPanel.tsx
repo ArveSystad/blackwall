@@ -263,7 +263,7 @@ function RepoChat({
   repo: RepoView;
   closeButton: RefObject<HTMLButtonElement | null>;
 }) {
-  const conversation = useChatConversation(repo, undefined);
+  const conversation = useChatConversation({ kind: "repo", repoId: repo.id });
   const textarea = useRef<HTMLTextAreaElement>(null);
   const { canClear, sending, clear } = conversation;
 
