@@ -831,6 +831,74 @@ describe("mergeDatabase: repos", () => {
     expect(result.counts.explorationMessages).toEqual({ imported: 1, skipped: 0 });
   });
 
+  it("maps the repo ids in repo chat actions onto local repos", () => {
+    const source = open("source");
+    const a = source.r.repos.create({
+      path: "/code/app",
+      name: "app",
+      remoteUrl: "https://github.com/acme/app",
+    });
+    const mappedId = randomUUID();
+    const goneId = randomUUID();
+    const message = source.r.chatMessages.insert({
+      repoId: a.id,
+      taskId: null,
+      role: "assistant",
+      text: "Env",
+      actions: [
+        {
+          kind: "update-repo-env",
+          repoId: a.id,
+          cli: "claude",
+          set: [{ name: "FOO", value: "1" }],
+          id: mappedId,
+          appliedAt: null,
+        },
+        {
+          kind: "update-repo-env",
+          repoId: "gone",
+          cli: "claude",
+          set: [{ name: "BAR", value: "2" }],
+          id: goneId,
+          appliedAt: null,
+        },
+      ],
+    });
+    const target = open("target");
+    const local = target.r.repos.create({
+      path: "/code/app",
+      name: "app",
+      remoteUrl: "git@github.com:acme/app.git",
+    });
+
+    const result = mergeInto(target, source);
+    expect(local.id).not.toBe(a.id);
+    expect(target.r.chatMessages.list(local.id, null)).toEqual([
+      expect.objectContaining({
+        id: message.id,
+        actions: [
+          {
+            kind: "update-repo-env",
+            repoId: local.id,
+            cli: "claude",
+            set: [{ name: "FOO", value: "1" }],
+            id: mappedId,
+            appliedAt: null,
+          },
+          {
+            kind: "update-repo-env",
+            repoId: "gone",
+            cli: "claude",
+            set: [{ name: "BAR", value: "2" }],
+            id: goneId,
+            appliedAt: null,
+          },
+        ],
+      }),
+    ]);
+    expect(result.counts.chatMessages).toEqual({ imported: 1, skipped: 0 });
+  });
+
   it("adds new messages to an exploration imported earlier", async () => {
     const a = open("a");
     const { exploration } = await seed(a.r);

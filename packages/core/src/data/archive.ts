@@ -757,7 +757,11 @@ function mergeAttached(sqlite: Sqlite, decisions: DataImportDecisions): MergeRes
       skip("chat_messages");
       continue;
     }
-    insertChat({ ...row, repo_id: repoId });
+    insertChat({
+      ...row,
+      repo_id: repoId,
+      actions: JSON.stringify(mapChatActions(parse(row.actions), repoMap)),
+    });
   }
 
   const insertExploration = inserter("explorations");
