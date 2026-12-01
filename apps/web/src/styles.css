@@ -3634,3 +3634,25 @@ html:active-view-transition-type(bw-route) {
   font-size: 12px;
   letter-spacing: -0.01em;
 }
+
+/*
+ * The chat's reading column. A host sets --bw-chat-column on a wrapper (Discover: 880px); where
+ * it is unset nothing narrows. The log itself scrolls at full width; text blocks, bubbles, cards,
+ * the busy line and the composer follow the column, while illustrations (.bw-illustration) fill
+ * the log's width.
+ *
+ * Deliberately unlayered: margin-inline: auto must beat the m-0 utilities on Markdown blocks and
+ * the error line, and unlayered declarations beat every layered one. Do not move this into
+ * @layer components, or the text pins to the left again.
+ */
+.bw-chat-column {
+  width: 100%;
+  max-width: var(--bw-chat-column, none);
+  margin-inline: auto;
+}
+
+.bw-chat-prose > :not(.bw-illustration) {
+  width: 100%;
+  max-width: var(--bw-chat-column, none);
+  margin-inline: auto;
+}

@@ -3,6 +3,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,6 +16,7 @@ import remarkGfm from "remark-gfm";
 import { cn } from "../lib/utils";
 import { useTheme } from "../theme";
 import { codeBlock } from "./classes";
+import { IllustrationDialog } from "./IllustrationDialog";
 import { mermaidFence, peekMermaid, renderMermaid, type MermaidDiagram } from "./mermaid-diagram";
 import { codeLanguage, svgDataUrl, svgIllustration } from "./svg-illustration";
 import { Button } from "./ui/button";
@@ -22,8 +24,20 @@ import { Button } from "./ui/button";
 /** True inside a fenced block, so `code` drops its inline chip styling. */
 const InPre = createContext(false);
 
-/** Set when ```svg and ```mermaid fences show as illustrations; null keeps them as code. */
-const Illustrations = createContext<{ onResize?: (() => void) | undefined } | null>(null);
+/**
+ * Set when ```svg and ```mermaid fences show as illustrations; null keeps them as code. Without
+ * `controls` (a streaming or hidden copy) an illustration shows only its image.
+ */
+const Illustrations = createContext<{
+  onResize?: (() => void) | undefined;
+  controls: boolean;
+} | null>(null);
+
+/**
+ * How far past its natural size an illustration may grow inline. Inline only: the full-size
+ * dialog fits the image to the window without a cap.
+ */
+const MAX_UPSCALE = 1.5;
 
 /** The language and text of a fenced block's hast `pre`, or null when it holds no `code`. */
 function fence(
@@ -47,54 +61,93 @@ function CodeFence({ source, language }: { source: string; language: string }) {
 }
 
 /**
- * An illustration drawn as an image, with a Source toggle. The SVG only ever loads through `<img>`
- * from a data URL, so it can't run script or fetch anything; the markup never enters the DOM.
+ * An illustration drawn as an image, with "See full size" and Source buttons when `controls` is
+ * set. Once loaded it fills the log's width up to {@link MAX_UPSCALE} times its natural size,
+ * keeping its aspect ratio, capped at 70vh. The SVG only ever loads through `<img>` from a data
+ * URL, so it can't run script or fetch anything; the markup never enters the DOM. The full-size
+ * dialog reuses the same data URL.
  */
 function IllustrationFigure({
   url,
   alt,
   source,
   language,
+  controls,
   onResize,
 }: {
   url: string;
   alt: string;
   source: string;
   language: string;
+  controls: boolean;
   onResize?: (() => void) | undefined;
 }) {
   const [showSource, setShowSource] = useState(false);
+  const [fullSize, setFullSize] = useState(false);
+  const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const onResizeRef = useRef(onResize);
   useEffect(() => {
     onResizeRef.current = onResize;
   }, [onResize]);
-  // The Source toggle changes the height; skip the mount run, which changes nothing.
+  // The Source toggle and the button row change the height; skip the mount run, which changes
+  // nothing.
   const mounted = useRef(false);
   useEffect(() => {
     if (mounted.current) onResizeRef.current?.();
     mounted.current = true;
-  }, [showSource]);
+  }, [showSource, controls]);
+  // The loaded image takes its larger size once `natural` commits; report it after that layout.
+  useLayoutEffect(() => {
+    if (natural) onResizeRef.current?.();
+  }, [natural]);
 
   return (
-    <figure className="bw-chamfer-box m-0 flex flex-col gap-1.5 bg-code p-2 [--bw-chamfer-line:var(--border)]">
-      <div className="flex justify-end">
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-pressed={showSource}
-          onClick={() => setShowSource((shown) => !shown)}
-        >
-          Source
-        </Button>
-      </div>
-      {showSource ? (
+    <figure className="bw-illustration bw-chamfer-box m-0 flex flex-col gap-1.5 bg-code p-2 [--bw-chamfer-line:var(--border)]">
+      {controls && (
+        <div className="flex justify-end gap-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={natural === null}
+            onClick={() => setFullSize(true)}
+          >
+            See full size
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={showSource}
+            onClick={() => setShowSource((shown) => !shown)}
+          >
+            Source
+          </Button>
+        </div>
+      )}
+      {controls && showSource ? (
         <CodeFence source={source} language={language} />
       ) : (
         <img
           src={url}
           alt={alt}
-          onLoad={() => onResizeRef.current?.()}
-          className="block h-auto max-h-[480px] w-auto max-w-full self-start"
+          onLoad={(event) => {
+            const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
+            setNatural((was) =>
+              was?.width === width && was.height === height ? was : { width, height },
+            );
+          }}
+          style={natural ? { maxWidth: `min(100%, ${natural.width * MAX_UPSCALE}px)` } : undefined}
+          className={cn(
+            "block h-auto max-h-[70vh] self-center",
+            natural ? "w-full object-contain" : "w-auto max-w-full",
+          )}
+        />
+      )}
+      {controls && fullSize && natural && (
+        <IllustrationDialog
+          url={url}
+          alt={alt}
+          natural={natural}
+          onClose={() => setFullSize(false)}
         />
       )}
     </figure>
@@ -105,15 +158,24 @@ function IllustrationFigure({
 function SvgFigure({
   source,
   alt,
+  controls,
   onResize,
 }: {
   source: string;
   alt: string;
+  controls: boolean;
   onResize?: (() => void) | undefined;
 }) {
   const url = useMemo(() => svgDataUrl(source), [source]);
   return (
-    <IllustrationFigure url={url} alt={alt} source={source} language="svg" onResize={onResize} />
+    <IllustrationFigure
+      url={url}
+      alt={alt}
+      source={source}
+      language="svg"
+      controls={controls}
+      onResize={onResize}
+    />
   );
 }
 
@@ -127,9 +189,11 @@ const MERMAID_SETTLE_MS = 200;
  */
 function MermaidFigure({
   source,
+  controls,
   onResize,
 }: {
   source: string;
+  controls: boolean;
   onResize?: (() => void) | undefined;
 }) {
   const theme = useTheme();
@@ -177,6 +241,7 @@ function MermaidFigure({
       alt={current.diagram.alt}
       source={current.source}
       language="mermaid"
+      controls={controls}
       onResize={onResize}
     />
   );
@@ -219,11 +284,24 @@ const components: Components = {
       () => (illustrations ? svgIllustration(language, source) : null),
       [illustrations, language, source],
     );
-    if (svg)
-      return <SvgFigure source={svg.source} alt={svg.alt} onResize={illustrations?.onResize} />;
+    if (svg && illustrations)
+      return (
+        <SvgFigure
+          source={svg.source}
+          alt={svg.alt}
+          controls={illustrations.controls}
+          onResize={illustrations.onResize}
+        />
+      );
     const mermaid = illustrations ? mermaidFence(language, source) : null;
-    if (mermaid !== null)
-      return <MermaidFigure source={mermaid} onResize={illustrations?.onResize} />;
+    if (mermaid !== null && illustrations)
+      return (
+        <MermaidFigure
+          source={mermaid}
+          controls={illustrations.controls}
+          onResize={illustrations.onResize}
+        />
+      );
     return (
       <InPre.Provider value={true}>
         <pre {...domProps(props)} className={codeBlock} />
@@ -260,23 +338,27 @@ const components: Components = {
 /**
  * Agent-written markdown in token styles. Raw HTML is deliberately not rendered. With
  * `illustrations` (chat only), well-formed ```svg fences and ```mermaid diagrams show as an `<img>`,
- * never as inline markup.
+ * never as inline markup; `illustrationControls` adds their "See full size" and Source buttons.
  */
 export function MarkdownRenderer({
   children,
   className,
   illustrations = false,
+  illustrationControls = true,
   onIllustrationResize,
 }: {
   children: string;
   className?: string;
   illustrations?: boolean;
+  /** Whether illustrations get their buttons; off for a streaming or hidden copy. */
+  illustrationControls?: boolean;
   /** Called when an illustration's height changes (image loaded, Source toggled). */
   onIllustrationResize?: (() => void) | undefined;
 }) {
   const context = useMemo(
-    () => (illustrations ? { onResize: onIllustrationResize } : null),
-    [illustrations, onIllustrationResize],
+    () =>
+      illustrations ? { onResize: onIllustrationResize, controls: illustrationControls } : null,
+    [illustrations, illustrationControls, onIllustrationResize],
   );
   return (
     <div className={cn("flex flex-col gap-2.5 text-body text-foreground", className)}>

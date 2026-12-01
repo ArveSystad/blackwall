@@ -55,10 +55,11 @@ describe("MarkdownRenderer", () => {
 
 describe("MarkdownRenderer illustrations", () => {
   const svgFence = "```svg\n<svg viewBox='0 0 1 1'/>\n```";
-  const illustrated = (src: string) =>
+  const illustrated = (src: string, illustrationControls?: boolean) =>
     renderToStaticMarkup(
       createElement(MarkdownRenderer, {
         illustrations: true,
+        ...(illustrationControls === undefined ? {} : { illustrationControls }),
         onIllustrationResize: vi.fn(),
         children: src,
       }),
@@ -95,14 +96,31 @@ describe("MarkdownRenderer illustrations", () => {
     expect(illustrated(svgFence)).toContain("<pre");
   });
 
-  it("frames a valid svg fence with a Source toggle", () => {
+  it("frames a valid svg fence with See full size and Source", () => {
     stubParser();
     const html = illustrated(svgFence);
-    expect(html).toContain("<figure");
+    expect(html).toContain('<figure class="bw-illustration');
     expect(html).toContain("Source");
+    expect(html).toContain("See full size");
     expect(html).not.toContain("<pre");
     expect(html).not.toContain("<svg");
     expect(html).toContain('src="data:image/svg+xml;charset=utf-8,%3Csvg');
+    const img = /<img[^>]*>/.exec(html)?.[0] ?? "";
+    expect(img).toContain("max-h-[70vh]");
+    expect(img).not.toContain("max-h-[480px]");
+    // No natural size yet in a static render, so the full-size view is not ready.
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>See full size<\/button>/);
+    expect(html).not.toContain('role="dialog"');
+  });
+
+  it("draws only the image without controls", () => {
+    stubParser();
+    const html = illustrated(svgFence, false);
+    expect(html).toContain("<img");
+    expect(html).toContain('src="data:image/svg+xml;charset=utf-8,%3Csvg');
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("Source");
+    expect(html).not.toContain("See full size");
   });
 
   it("keeps other fences as code", () => {
@@ -139,6 +157,7 @@ describe("MarkdownRenderer illustrations", () => {
       expect(html).toContain("<img");
       expect(html).toContain('alt="Flow"');
       expect(html).toContain("Source");
+      expect(html).toContain("See full size");
       expect(html).not.toContain("language-mermaid");
       expect(html).not.toContain("<svg");
     });

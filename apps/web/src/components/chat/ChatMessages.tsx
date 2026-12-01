@@ -32,7 +32,12 @@ export function DraftMessage({
   useEffect(() => onGrow(), [shown, onGrow]);
   return (
     <div aria-hidden="true" className="flex min-w-0 flex-col gap-2">
-      <Markdown className="break-words" illustrations onIllustrationResize={onGrow}>
+      <Markdown
+        className="bw-chat-prose break-words"
+        illustrations
+        illustrationControls={false}
+        onIllustrationResize={onGrow}
+      >
         {shown}
       </Markdown>
     </div>
@@ -68,19 +73,21 @@ export function MessageItem({
   switch (message.role) {
     case "user":
       return (
-        <div
-          className={cn(
-            "bw-chamfer max-w-[85%] self-end bg-muted px-3 py-2 text-body break-words whitespace-pre-wrap text-foreground-strong [--bw-chamfer-line:transparent]",
-            fade,
-          )}
-        >
-          <span className="sr-only">You: </span>
-          {message.text}
+        <div className="bw-chat-column flex flex-col">
+          <div
+            className={cn(
+              "bw-chamfer max-w-[85%] self-end bg-muted px-3 py-2 text-body break-words whitespace-pre-wrap text-foreground-strong [--bw-chamfer-line:transparent]",
+              fade,
+            )}
+          >
+            <span className="sr-only">You: </span>
+            {message.text}
+          </div>
         </div>
       );
     case "error":
       return (
-        <p className={cn("m-0 text-body break-words text-destructive", fade)}>
+        <p className={cn("bw-chat-column m-0 text-body break-words text-destructive", fade)}>
           <span className="font-semibold">Error: </span>
           {message.text}
         </p>
@@ -103,7 +110,9 @@ export function MessageItem({
 
 /**
  * An assistant reply and its action cards. A fresh one reveals word by word from `streamFrom`;
- * meanwhile screen readers get the full reply once, and the cards wait until it is all out.
+ * meanwhile screen readers get the full reply once, and the cards and illustration controls
+ * (Source, See full size) wait until it is all out, so no hidden copy holds a focusable control.
+ * Text and cards follow the reading column; illustrations span the log.
  */
 function AssistantMessage({
   message,
@@ -130,31 +139,40 @@ function AssistantMessage({
     <div className="flex min-w-0 flex-col gap-2">
       {frame !== null && (
         <div aria-hidden="true">
-          <Markdown className="break-words" illustrations onIllustrationResize={onGrow}>
+          <Markdown
+            className="bw-chat-prose break-words"
+            illustrations
+            illustrationControls={false}
+            onIllustrationResize={onGrow}
+          >
             {frame}
           </Markdown>
         </div>
       )}
       <Markdown
-        className={cn("break-words", frame !== null && "sr-only")}
+        className={cn("bw-chat-prose break-words", frame !== null && "sr-only")}
         illustrations
+        illustrationControls={frame === null}
         onIllustrationResize={onGrow}
       >
         {message.text}
       </Markdown>
-      {frame === null &&
-        message.actions.map((action) => (
-          <ActionCard
-            key={action.id}
-            action={action}
-            target={target}
-            repoId={repoId}
-            tasks={tasks}
-            needs={action.id === needsId}
-          />
-        ))}
-      {frame === null && canTurnIntoTask(message) && (
-        <TurnIntoTaskButton message={message} target={target} scopeRepoIds={scopeRepoIds} />
+      {frame === null && (message.actions.length > 0 || canTurnIntoTask(message)) && (
+        <div className="bw-chat-column flex flex-col gap-2">
+          {message.actions.map((action) => (
+            <ActionCard
+              key={action.id}
+              action={action}
+              target={target}
+              repoId={repoId}
+              tasks={tasks}
+              needs={action.id === needsId}
+            />
+          ))}
+          {canTurnIntoTask(message) && (
+            <TurnIntoTaskButton message={message} target={target} scopeRepoIds={scopeRepoIds} />
+          )}
+        </div>
       )}
     </div>
   );

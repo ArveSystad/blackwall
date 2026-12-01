@@ -5,7 +5,11 @@ import { EmptyState } from "../EmptyState";
 import { DraftMessage, MessageItem } from "./ChatMessages";
 import type { ChatConversation } from "./use-chat-conversation";
 
-/** A chat's messages, following new ones unless the user scrolled up; or its loading or error state. */
+/**
+ * A chat's messages, following new ones unless the user scrolled up; or its loading or error
+ * state. The log scrolls at its pane's full width; its content follows `--bw-chat-column` when
+ * the host sets one (`.bw-chat-column` / `.bw-chat-prose` in styles.css).
+ */
 export function ChatLog({
   conversation,
   label,
@@ -40,7 +44,7 @@ export function ChatLog({
       onScroll={onScroll}
     >
       {count === 0 && !busy && liveDraft === null && (
-        <p className="m-0 text-meta text-muted-foreground">
+        <p className="bw-chat-column m-0 text-meta text-muted-foreground">
           Channel open. Ask about{" "}
           {subject.kind === "repo" ? `this ${taskId ? "task" : "repo"}` : "the repos in scope"}.
           Proposed actions wait for you to apply them.
@@ -76,14 +80,16 @@ export function ChatBusyLine({ conversation }: { conversation: ChatConversation 
     <>
       {busy && (
         <div
-          className="flex flex-none items-center gap-2 border-t border-border px-4 py-1.5 text-meta text-cyan"
+          className="flex-none border-t border-border px-4 py-1.5 text-meta text-cyan"
           aria-hidden="true"
         >
-          <span
-            className="size-1.5 flex-none rounded-full bg-running animate-pulse-running"
-            aria-hidden="true"
-          />
-          <span className="mono min-w-0 truncate">{flavour}</span>
+          <div className="bw-chat-column flex items-center gap-2">
+            <span
+              className="size-1.5 flex-none rounded-full bg-running animate-pulse-running"
+              aria-hidden="true"
+            />
+            <span className="mono min-w-0 truncate">{flavour}</span>
+          </div>
         </div>
       )}
       <div role="status" className="sr-only">

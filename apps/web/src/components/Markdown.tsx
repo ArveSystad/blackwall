@@ -18,7 +18,8 @@ export function Markdown(props: ComponentProps<typeof MarkdownRenderer>) {
             className,
           )}
         >
-          {children}
+          {/* A wrapped block, so `.bw-chat-prose > *` narrows the fallback text too. */}
+          <div>{children}</div>
         </div>
       }
     >

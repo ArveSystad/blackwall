@@ -451,8 +451,8 @@ repos in conversation, with diagrams.
   links, newest-updated first, the open one `aria-current`. Each row shows its title, the scope
   repos in mono, and the same dots as the switch (pulsing while answering, else pink for a new
   reply; the open row never shows the pink dot while Discover shows). On the right the open
-  exploration: a header, then the conversation in a centred reading column (about 880px), the busy
-  line and the composer.
+  exploration: a header, then the conversation scrolling at the pane's full width, its text in a
+  centred reading column (about 880px), the busy line and the composer.
 - **Header**: the title is an always-editable, borderless field ("Exploration title"): Enter or
   leaving it saves a changed title, Escape puts the saved one back, and an empty title reverts.
   Below it the **scope**: chips with home first (tagged `home`) and "Edit scope", a multi-select of
@@ -482,7 +482,11 @@ repos in conversation, with diagrams.
   mid-answer; it counts as read once open in Discover while Discover shows.
 - **Focus**: the composer takes focus after the first send, "New exploration" (or `N`) and Delete.
   Row clicks and mode switches never move focus.
-- **Diagrams** are the chat's Mermaid and SVG illustrations, capped at the reading column and 480px tall.
+- **Diagrams** are the chat's Mermaid and SVG illustrations. They break out of the reading column
+  to the full width of the conversation, scale up to 1.5× their natural size keeping their aspect
+  ratio, and are capped at 70% of the window height. Source shows the code; See full size opens
+  them in a dialog fitted to the window, as large as it allows, scrolling only when the diagram's
+  natural size is larger than the window. Both appear once the reply has finished streaming.
 - **Voice** in Discover goes into the open exploration (no side chat opens); on the start state it
   asks you to type the first question.
 - **Hand-off**: the assistant may propose a backlog task in any repo in scope, reading the others;

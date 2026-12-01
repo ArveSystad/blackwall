@@ -44,6 +44,11 @@ import { errorMessage } from "../settings-forms";
 const DISCOVER_INPUT_ID = "discover-input";
 const NO_LIVE_REPO_REASON = "Add a repo to keep exploring.";
 const EMPTY_SCOPE_REASON = "Pick at least one repo to start exploring.";
+/**
+ * The conversation spans the pane so the log scrolls at its edge; its text, busy line and
+ * composer follow the 880px reading column (`--bw-chat-column`, see styles.css).
+ */
+const conversationColumn = "flex min-h-0 w-full flex-1 flex-col [--bw-chat-column:880px]";
 
 /**
  * Discover: a conversation-first workspace over saved explorations, each about a set of repos.
@@ -299,7 +304,7 @@ function StartState({
         </h2>
         <ExplorationScope value={value} onChange={onScopeChange} repos={repos.data} />
       </header>
-      <div className="mx-auto flex min-h-0 w-full max-w-[880px] flex-1 flex-col">
+      <div className={conversationColumn}>
         <EmptyState title="What do you want to explore?">
           Ask about code, architecture or issues across the repos in scope. Ask for a diagram to see
           it drawn.
@@ -465,7 +470,7 @@ function ExplorationConversation({
         )}
         {headerError && <ErrorText>{headerError}</ErrorText>}
       </header>
-      <div className="mx-auto flex min-h-0 w-full max-w-[880px] flex-1 flex-col">
+      <div className={conversationColumn}>
         <ChatLog conversation={conversation} label="Exploration messages" />
         <ChatBusyLine conversation={conversation} />
         <ChatComposer

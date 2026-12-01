@@ -262,6 +262,16 @@ Rules:
   The composer (two rows, with the direct send) always shows; only the history folds, capped at
   `min(40vh, 360px)` when open. Folded, it shows the newest reply as one truncated line. Whether the
   history is open is remembered per browser, not per task; it starts folded.
+- **Chat column and illustrations:** the chat log scrolls at its pane's full width. A host may set
+  `--bw-chat-column` (Discover: 880px; the side panel and task channel leave it unset). Text
+  blocks, user bubbles, cards, the busy line and the composer follow it (`.bw-chat-column` /
+  `.bw-chat-prose` in `styles.css`); those rules are unlayered on purpose so they beat `m-0`
+  utilities. Inline illustrations (`.bw-illustration`) fill the log's width, scale up to 1.5×
+  natural size keeping their aspect ratio, and are capped at 70vh. "See full size" sits beside
+  Source and opens a dialog that fits the image to the window, as large as it allows with the
+  aspect ratio kept, scrolling only when the natural size is larger than the window; Esc or Close
+  closes it. Controls appear only once a reply is final, and the image is always an `<img>` with
+  a data URL.
 - **Search palette:** `⌘K` / `Ctrl K` or the top bar's search button opens a dialog anchored near
   the top (640px). The input keeps focus (combobox) over a listbox grouped Tasks → Backlog → Repos,
   each with a `label` heading; the active row is `bg-muted` with a cyan border. An "All repos" /
