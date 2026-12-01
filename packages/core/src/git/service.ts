@@ -72,11 +72,13 @@ export type WorktreeCheckout =
   | { kind: "new"; base?: string }
   /**
    * Use an existing branch (PR head). The local branch wins; otherwise a
-   * tracking branch is created from `<remote>/<branch>`. `fetch` refreshes the
+   * tracking branch is created from `<remote>/<remoteBranch>`. `remoteBranch`
+   * (default: the worktree's branch) is the branch on the remote, so a task
+   * can check out its own local branch of a PR head. `fetch` refreshes the
    * remote branch first; with `fetch`, `base` also fetches `<remote>/<base>`,
    * best effort; a failure is ignored.
    */
-  | { kind: "existing"; fetch?: boolean; base?: string };
+  | { kind: "existing"; fetch?: boolean; base?: string; remoteBranch?: string };
 
 export interface CreateWorktreeInput {
   repoPath: string;
@@ -135,6 +137,11 @@ export interface PushOptions {
    * again, never forcing. Without it, the rejection is thrown.
    */
   integrate?: { resolve?: FinishInput["resolve"] };
+  /**
+   * The local branch to push when it differs from the remote branch (a PR
+   * task's own branch); default: the remote branch's name.
+   */
+  localBranch?: string;
 }
 
 type RebaseResult =
@@ -708,9 +715,10 @@ export function createGitService({
           await addWorktree(repoPath, worktreePath, [worktreePath, branch]);
         }
       } else {
-        const remoteRef = `refs/remotes/${remote}/${branch}`;
+        const remoteBranch = checkout.remoteBranch ?? branch;
+        const remoteRef = `refs/remotes/${remote}/${remoteBranch}`;
         if (checkout.fetch) {
-          await runGit(repoPath, ["fetch", remote, `+refs/heads/${branch}:${remoteRef}`]);
+          await runGit(repoPath, ["fetch", remote, `+refs/heads/${remoteBranch}:${remoteRef}`]);
           if (checkout.base) {
             await runGit(repoPath, [
               "fetch",
@@ -886,26 +894,28 @@ export function createGitService({
     },
 
     /**
-     * Pushes the task branch to the remote under the same name and sets
-     * upstream; never forces. Harness only, after the user confirms. Refuses
-     * `defaultBranch` (the repo's default branch), `main` and `master`. With
-     * `integrate`, a push rejected because the remote branch moved on fetches
-     * it, rebases onto `<remote>/<branch>` and pushes again; conflicts the
-     * resolver did not resolve are returned and nothing is pushed.
+     * Pushes the task branch (or `localBranch`) to the remote as `branch` and
+     * sets upstream; never forces. Harness only, after the user confirms.
+     * Refuses `defaultBranch` (the repo's default branch), `main` and `master`,
+     * as either name. With `integrate`, a push rejected because the remote
+     * branch moved on fetches it, rebases the local branch onto
+     * `<remote>/<branch>` and pushes again; conflicts the resolver did not
+     * resolve are returned and nothing is pushed.
      */
     async push(
       worktreePath: string,
       branch: string,
       defaultBranch?: string,
-      { integrate }: PushOptions = {},
+      { integrate, localBranch = branch }: PushOptions = {},
     ): Promise<PushResult> {
       assertUnprotected(branch, defaultBranch);
+      assertUnprotected(localBranch, defaultBranch);
       const args = [
         "push",
         "--quiet",
         "--set-upstream",
         remote,
-        `refs/heads/${branch}:refs/heads/${branch}`,
+        `refs/heads/${localBranch}:refs/heads/${branch}`,
       ];
       try {
         await runGit(worktreePath, args);
@@ -917,7 +927,7 @@ export function createGitService({
       }
       const tracking = `refs/remotes/${remote}/${branch}`;
       await runGit(worktreePath, ["fetch", "--quiet", remote, `+refs/heads/${branch}:${tracking}`]);
-      const rebased = await rebaseOnto(worktreePath, branch, tracking, integrate.resolve);
+      const rebased = await rebaseOnto(worktreePath, localBranch, tracking, integrate.resolve);
       if (rebased.status === "conflict") return rebased;
       await runGit(worktreePath, args);
       return { status: "pushed", integrated: true, resolved: rebased.resolved };

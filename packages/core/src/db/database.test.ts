@@ -619,4 +619,33 @@ describe("openDatabase", () => {
     expect(r.tasks.get("t2")?.referenceRepoIds).toEqual([]);
     expect(r.backlogItems.get("b1")?.referenceRepoIds).toBeNull();
   });
+
+  it("gives tasks from before 0035_task_local_branch_parallel no local branch and not parallel", () => {
+    // Build a database at the migration before the local branch and parallel columns.
+    const oldMigrations = join(dir, "..", "migrations-0034");
+    cpSync(MIGRATIONS_DIR, oldMigrations, { recursive: true });
+    const journalPath = join(oldMigrations, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
+      entries: { tag: string }[];
+    };
+    journal.entries = journal.entries.slice(
+      0,
+      journal.entries.findIndex((e) => e.tag === "0034_task_subtasks") + 1,
+    );
+    writeFileSync(journalPath, JSON.stringify(journal));
+
+    mkdirSync(dir, { recursive: true });
+    const sqlite = new Database(join(dir, DB_FILENAME));
+    migrate(drizzle(sqlite), { migrationsFolder: oldMigrations });
+    sqlite.exec(`
+      insert into repos (id, path, name, created_at, updated_at) values ('r1', '/code/app', 'app', 0, 0);
+      insert into tasks (id, title, origin, repo_id, created_at, updated_at)
+        values ('t1', 'Fix login', '{"kind":"github-pr","url":"https://github.com/acme/web/pull/7","owner":"acme","repo":"web","number":7,"connectionId":null}', 'r1', 0, 0);
+    `);
+    sqlite.close();
+
+    opened = openDatabase(dir);
+    const task = createRepositories(opened.db).tasks.get("t1");
+    expect(task).toMatchObject({ localBranch: null, parallel: false });
+  });
 });

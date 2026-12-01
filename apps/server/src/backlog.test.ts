@@ -588,6 +588,66 @@ describe("starting new backlog items", () => {
   });
 });
 
+describe("parallel choice of starting PR items", () => {
+  const pr = {
+    kind: "github-pr",
+    url: "https://github.com/acme/app/pull/42",
+    owner: "acme",
+    repo: "app",
+    number: 42,
+    connectionId: null,
+  } as const;
+
+  it("creates a PR task that runs in parallel when the item starts now with parallel", async () => {
+    const item = await create({
+      title: "Parallel",
+      origin: pr,
+      mode: "work",
+      start: true,
+      parallel: true,
+    });
+    expect(item.status).toBe("promoted");
+    expect(createTask).toHaveBeenCalledTimes(1);
+    expect(createTask).toHaveBeenCalledWith(expect.objectContaining({ parallel: true }));
+    expect(repositories.tasks.get(item.taskId!)).toMatchObject({ parallel: true });
+  });
+
+  it("promotes nothing for a parallel PR item that is not started", async () => {
+    const item = await create({ title: "Later", origin: pr, mode: "work", parallel: true });
+    expect(item).toMatchObject({ status: "waiting", taskId: null });
+    expect(createTask).not.toHaveBeenCalled();
+  });
+
+  it("gives serial PR tasks parallel false when started without parallel", async () => {
+    const started = await create({ title: "Serial", origin: pr, mode: "work", start: true });
+    expect(started.status).toBe("promoted");
+    expect(createTask).toHaveBeenCalledTimes(1);
+    expect(createTask).toHaveBeenLastCalledWith(expect.objectContaining({ parallel: false }));
+
+    const waiting = await create({ title: "Run later", origin: pr, mode: "work" });
+    const res = await request(`/${waiting.id}/run`, { method: "POST" });
+    expect(res.status).toBe(201);
+    expect(createTask).toHaveBeenCalledTimes(2);
+    expect(createTask).toHaveBeenLastCalledWith(expect.objectContaining({ parallel: false }));
+  });
+
+  it("gives free-text and runner promotions parallel false", async () => {
+    const started = await create({ title: "Text", start: true });
+    expect(started.status).toBe("promoted");
+    expect(createTask).toHaveBeenLastCalledWith(expect.objectContaining({ parallel: false }));
+
+    const waiting = await create({ title: "Runner", origin: pr, mode: "work" });
+    promoteBacklogItem(waiting, {
+      pipeline: { createTask },
+      newTask,
+      backlogItems: repositories.backlogItems,
+      broadcast: () => undefined,
+    });
+    expect(createTask).toHaveBeenCalledTimes(2);
+    expect(createTask).toHaveBeenLastCalledWith(expect.objectContaining({ parallel: false }));
+  });
+});
+
 describe("stacked pull requests", () => {
   const pr = (number: number) =>
     ({

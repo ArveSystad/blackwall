@@ -4,6 +4,10 @@ export interface SchedulableTask {
   repoId: string;
   /** Null until the branch is known; such a task only counts against its repo. */
   branch: string | null;
+  /** Tasks sharing a lane, such as one pull request, run one at a time unless `parallel`. */
+  lane: string | null;
+  /** Runs even while another task on its branch or lane runs; still counts against its repo. */
+  parallel: boolean;
 }
 
 export interface SchedulerOptions {
@@ -17,7 +21,9 @@ export type Scheduler = ReturnType<typeof createScheduler>;
 
 /**
  * FIFO admission control for running tasks: at most `maxPerRepo` tasks run
- * per repo, and only one per branch. Different repos are independent. Only
+ * per repo, and only one per branch or lane, except that a `parallel` task
+ * starts regardless of the others on its branch or lane (only its own flag
+ * counts). Different repos are independent. Only
  * running tasks hold a slot; a task waiting on the user is released and
  * enqueued again once answered. Nothing starts in a `held` repo.
  */
@@ -31,7 +37,9 @@ export function createScheduler({ maxPerRepo, held }: SchedulerOptions) {
     for (const other of active.values()) {
       if (other.repoId !== task.repoId) continue;
       inRepo++;
+      if (task.parallel) continue;
       if (task.branch !== null && other.branch === task.branch) return false;
+      if (task.lane !== null && other.lane === task.lane) return false;
     }
     return inRepo < maxPerRepo();
   }

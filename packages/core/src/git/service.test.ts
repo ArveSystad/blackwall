@@ -209,6 +209,57 @@ describe("createWorktree", () => {
     expect(git(path, "branch", "--show-current")).toBe("feature/local");
   });
 
+  describe("a PR task's own local branch", () => {
+    /** Another clone pushes `feature/shared` to origin; returns its tip. */
+    function pushShared(): string {
+      const other = join(root, "other");
+      git(root, "clone", "--quiet", origin, other);
+      git(other, "config", "user.name", "Other");
+      git(other, "config", "user.email", "other@example.com");
+      git(other, "switch", "--quiet", "-c", "feature/shared");
+      const tip = commit(other, "pr.txt", "pr\n");
+      git(other, "push", "--quiet", "origin", "feature/shared");
+      return tip;
+    }
+
+    function prInput(id: string, branch: string) {
+      return {
+        repoPath: repo,
+        worktreePath: worktreePathFor(repo, id),
+        branch,
+        checkout: { kind: "existing", fetch: true, remoteBranch: "feature/shared" },
+      } as const;
+    }
+
+    it("creates a local branch tracking the remote branch", async () => {
+      const tip = pushShared();
+      const input = prInput("t7", "feature/shared--t7");
+      const wt = await service.createWorktree(input);
+      expect(wt.baseSha).toBe(tip);
+      expect(git(input.worktreePath, "branch", "--show-current")).toBe("feature/shared--t7");
+      expect(git(input.worktreePath, "rev-parse", "--abbrev-ref", "@{upstream}")).toBe(
+        "origin/feature/shared",
+      );
+      // Idempotent: the same worktree and branch come back.
+      commit(input.worktreePath, "mine.txt", "mine\n");
+      const again = await service.createWorktree(input);
+      expect(again.baseSha).toBe(git(input.worktreePath, "rev-parse", "HEAD"));
+    });
+
+    it("lets two tasks check out the same PR on their own branches", async () => {
+      pushShared();
+      await service.createWorktree(prInput("t8", "feature/shared--t8"));
+      await service.createWorktree(prInput("t9", "feature/shared--t9"));
+      expect(git(worktreePathFor(repo, "t9"), "branch", "--show-current")).toBe(
+        "feature/shared--t9",
+      );
+      // The same local branch in a second worktree is still refused.
+      await expect(
+        service.createWorktree(prInput("t10", "feature/shared--t8")),
+      ).rejects.toBeInstanceOf(GitError);
+    });
+  });
+
   it("returns an existing worktree on the same branch and rejects another branch", async () => {
     const path = worktreePathFor(repo, "t6");
     const input = {
@@ -1002,6 +1053,65 @@ describe("push", () => {
       expect(error).toBeInstanceOf(GitError);
       expect(error.kind).toBe("non-fast-forward");
       expect(log(origin, branch)).toEqual(["their commit", "first round", "initial"]);
+    });
+  });
+
+  describe("from a local branch of another name", () => {
+    const branch = "feature/pr";
+    const local = "feature/pr--t3";
+    let path: string;
+
+    beforeEach(async () => {
+      path = worktreePathFor(repo, "t3");
+      await service.createWorktree({
+        repoPath: repo,
+        worktreePath: path,
+        branch: local,
+        checkout: { kind: "new" },
+      });
+    });
+
+    it("pushes the local branch to the remote branch", async () => {
+      const head = commit(path, "x.txt", "x\n");
+      await service.push(path, branch, undefined, { localBranch: local });
+      expect(git(origin, "rev-parse", branch)).toBe(head);
+      expect(git(path, "rev-parse", "--abbrev-ref", "@{upstream}")).toBe(`origin/${branch}`);
+    });
+
+    it("rebases the local branch onto the moved remote branch, with integrate", async () => {
+      commit(path, "mine.txt", "mine\n", "first round");
+      await service.push(path, branch, undefined, { localBranch: local });
+      const other = join(root, "other");
+      git(root, "clone", "--quiet", "--branch", branch, origin, other);
+      git(other, "config", "user.name", "Other");
+      git(other, "config", "user.email", "other@example.com");
+      commit(other, "theirs.txt", "theirs\n", "their commit");
+      git(other, "push", "--quiet", "origin", branch);
+      commit(path, "mine.txt", "mine 2\n", "second round");
+
+      const result = await service.push(path, branch, undefined, {
+        localBranch: local,
+        integrate: {},
+      });
+
+      expect(result).toEqual({ status: "pushed", integrated: true, resolved: [] });
+      expect(log(origin, branch)).toEqual([
+        "second round",
+        "their commit",
+        "first round",
+        "initial",
+      ]);
+      expect(git(path, "branch", "--show-current")).toBe(local);
+      expect(git(path, "rev-parse", "HEAD")).toBe(git(origin, "rev-parse", branch));
+    });
+
+    it("refuses a protected remote branch whatever the local name", async () => {
+      commit(path, "x.txt", "x\n");
+      const before = git(origin, "rev-parse", "main");
+      await expect(
+        service.push(path, "main", undefined, { localBranch: local }),
+      ).rejects.toBeInstanceOf(ProtectedBranchError);
+      expect(git(origin, "rev-parse", "main")).toBe(before);
     });
   });
 

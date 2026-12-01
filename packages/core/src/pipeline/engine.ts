@@ -71,7 +71,7 @@ import {
   seenPrCommentUrls,
   type PullRequestFeedback,
 } from "./pr-feedback.js";
-import { createScheduler } from "./scheduler.js";
+import { createScheduler, type SchedulableTask } from "./scheduler.js";
 import { childTasks, subtaskReport } from "./subtasks.js";
 import {
   SETUP_SKIPPED_EVENT,
@@ -133,6 +133,8 @@ export type NewTaskValues = Pick<
 > & {
   /** The task this one was split from; null (the default) for a task that is not a subtask. */
   parentTaskId?: string | null;
+  /** PR tasks: run even while another task on the same PR runs; false (the default) waits. */
+  parallel?: boolean | undefined;
 };
 
 /** Prompt sent when a step resumes its interrupted CLI session. */
@@ -253,6 +255,8 @@ export interface PreparedWorkspace {
   worktreePath: string;
   /** PR tasks: the pull request's base branch, when known. */
   baseBranch?: string | null;
+  /** PR tasks: the task's own local branch tracking `branch`, when it has one. */
+  localBranch?: string | null;
 }
 
 export interface PipelineEngineOptions {
@@ -401,6 +405,20 @@ function pullRequestKey(url: string): string | undefined {
   const host = parsed.host.toLowerCase().replace(/^www\.github\.com$/, "github.com");
   const repo = match[2]!.replace(/\.git$/i, "");
   return `${host}/${match[1]}/${repo}/${Number(match[3])}`.toLowerCase();
+}
+
+/** What the scheduler needs of a task: tasks on one pull request share a lane. */
+function schedulable(task: Task): SchedulableTask {
+  return {
+    id: task.id,
+    repoId: task.repoId,
+    branch: task.branch,
+    lane:
+      task.origin.kind === "github-pr"
+        ? (pullRequestKey(task.origin.url) ?? task.origin.url)
+        : null,
+    parallel: task.parallel,
+  };
 }
 
 /** A read-only agent step under Trusted left the worktree changed; the harness put it back. */
@@ -1283,7 +1301,7 @@ export function createPipelineEngine({
   }
 
   function enqueueTask(task: Task): void {
-    scheduler.enqueue({ id: task.id, repoId: task.repoId, branch: task.branch });
+    scheduler.enqueue(schedulable(task));
     pump();
   }
 
@@ -2325,7 +2343,7 @@ export function createPipelineEngine({
           const run = latestRun(task.id);
           if (run && run.finishedAt === null) saveRun(run.id, "interrupted");
         } else if (task.status === "queued") {
-          scheduler.enqueue({ id: task.id, repoId: task.repoId, branch: task.branch });
+          scheduler.enqueue(schedulable(task));
         }
         if (
           task.archivedAt !== null &&

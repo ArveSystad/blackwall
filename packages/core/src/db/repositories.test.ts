@@ -486,6 +486,8 @@ describe("tasks, runs and steps", () => {
       agents: {},
       followUps: [],
       inRepo: false,
+      localBranch: null,
+      parallel: false,
     });
     expect(r.tasks.update(task.id, { inRepo: true }).inRepo).toBe(true);
     expect(r.tasks.get(task.id)?.inRepo).toBe(true);
@@ -495,6 +497,14 @@ describe("tasks, runs and steps", () => {
     expect(task.baseBranch).toBeNull();
     expect(r.tasks.update(task.id, { baseBranch: "feature/a" }).baseBranch).toBe("feature/a");
     expect(r.tasks.get(task.id)?.baseBranch).toBe("feature/a");
+    expect(r.tasks.update(task.id, { localBranch: "main" }).localBranch).toBe("main");
+    expect(r.tasks.get(task.id)?.localBranch).toBe("main");
+    expect(r.tasks.update(task.id, { localBranch: null }).localBranch).toBeNull();
+    expect(r.tasks.get(task.id)?.localBranch).toBeNull();
+    expect(r.tasks.update(task.id, { parallel: true }).parallel).toBe(true);
+    expect(r.tasks.get(task.id)?.parallel).toBe(true);
+    r.tasks.update(task.id, { parallel: false });
+    expect(r.tasks.get(task.id)?.parallel).toBe(false);
     expect(task.worktreeRemovedAt).toBeNull();
     const removedAt = new Date(1_700_000_000_000);
     r.tasks.update(task.id, { worktreeRemovedAt: removedAt });

@@ -84,6 +84,24 @@ export function prBranchName({
 }
 
 /**
+ * A PR task's own local branch, `<head>--<first eight of the task id>`: git
+ * checks a branch out in one worktree only, so each task on a pull request
+ * gets its own branch tracking the PR head on origin. Only a suffix is added,
+ * so it never clashes with a `<head>/…` ref, and it is stable for the task.
+ */
+export function prLocalBranch(headBranch: string, taskId: string): string {
+  return `${headBranch}--${taskId.slice(0, 8)}`;
+}
+
+/** The branch checked out in a task's worktree: its own local branch, else `branch`. */
+export function localBranchOf(task: {
+  branch: string | null;
+  localBranch: string | null;
+}): string | null {
+  return task.localBranch ?? task.branch;
+}
+
+/**
  * The hidden ref that keeps an archived task's head once archiving removed its
  * worktree and branch: diffs read through it and a reopened task's worktree is
  * rebuilt from it.

@@ -792,14 +792,13 @@ export function createDeliverer({
         // Only a branch that is ours on the remote (the PR head, or pushed before) takes in its new commits.
         const integrate =
           task.origin.kind === "github-pr" || task.deliveryTargets.includes("push-branch");
-        const result = await git.push(
-          worktree,
-          branch,
-          main,
-          integrate
+        const result = await git.push(worktree, branch, main, {
+          // A PR task's own local branch goes to the PR head.
+          ...(task.localBranch ? { localBranch: task.localBranch } : {}),
+          ...(integrate
             ? { integrate: { resolve: ({ files }) => resolveConflicts({ branch, into, files }) } }
-            : {},
-        );
+            : {}),
+        });
         if (result.status === "conflict") {
           const why = result.unresolved
             ? ` The implementer could not resolve them: ${result.unresolved}.`

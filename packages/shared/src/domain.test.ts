@@ -104,9 +104,11 @@ const task = {
   repoId: "r1",
   branch: "feature/abc-123-fix-login",
   baseBranch: null,
+  localBranch: null,
   worktreePath: null,
   worktreeRemovedAt: null,
   inRepo: false,
+  parallel: false,
   status: "needs-you",
   stage: "plan-review",
   gate: "plan-approval",
@@ -580,6 +582,75 @@ describe("in-repo tasks", () => {
     expect(newTaskInputSchema.safeParse({ origin: pr, mode: "work", repoId: "r1" }).success).toBe(
       true,
     );
+  });
+});
+
+describe("parallel PR inputs", () => {
+  const pr = {
+    kind: "github-pr",
+    url: "https://github.com/acme/web/pull/7",
+    owner: "acme",
+    repo: "web",
+    number: 7,
+    connectionId: null,
+  };
+  const jira = { kind: "jira-issue", key: "ABC-1", connectionId: null };
+
+  it("are taken for GitHub PR tasks and backlog items", () => {
+    expect(
+      newTaskInputSchema.parse({ origin: pr, mode: "work", repoId: "r1", parallel: true }).parallel,
+    ).toBe(true);
+    expect(
+      newBacklogItemInputSchema.parse({ origin: pr, mode: "work", parallel: true }).parallel,
+    ).toBe(true);
+  });
+
+  it("are refused for free-text and Jira origins", () => {
+    const freeText = { origin: { kind: "free-text" }, freeText: "Fix it", repoId: "r1" };
+    const task = newTaskInputSchema.safeParse({ ...freeText, parallel: true });
+    expect(task.success).toBe(false);
+    expect(task.error?.issues[0]?.path).toEqual(["parallel"]);
+
+    const jiraTask = newTaskInputSchema.safeParse({
+      origin: jira,
+      repoId: "r1",
+      parallel: true,
+    });
+    expect(jiraTask.success).toBe(false);
+    expect(jiraTask.error?.issues[0]?.path).toEqual(["parallel"]);
+
+    const item = newBacklogItemInputSchema.safeParse({
+      origin: { kind: "free-text" },
+      freeText: "Fix it",
+      parallel: true,
+    });
+    expect(item.success).toBe(false);
+    expect(item.error?.issues[0]?.path).toEqual(["parallel"]);
+
+    const jiraItem = newBacklogItemInputSchema.safeParse({ origin: jira, parallel: true });
+    expect(jiraItem.success).toBe(false);
+    expect(jiraItem.error?.issues[0]?.path).toEqual(["parallel"]);
+  });
+
+  it("are omitted unless given, and false is accepted for any origin", () => {
+    expect(
+      newTaskInputSchema.parse({ origin: pr, mode: "work", repoId: "r1" }).parallel,
+    ).toBeUndefined();
+    expect(
+      newTaskInputSchema.safeParse({
+        origin: { kind: "free-text" },
+        freeText: "Fix it",
+        repoId: "r1",
+        parallel: false,
+      }).success,
+    ).toBe(true);
+    expect(
+      newBacklogItemInputSchema.safeParse({
+        origin: { kind: "free-text" },
+        freeText: "Fix it",
+        parallel: false,
+      }).success,
+    ).toBe(true);
   });
 });
 

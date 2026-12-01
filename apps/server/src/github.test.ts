@@ -64,6 +64,7 @@ const prTask = (connectionId: string | null) =>
       connectionId,
     },
     baseBranch: null,
+    localBranch: null,
     worktreePath: null,
     worktreeRemovedAt: null,
   }) as Task;
@@ -773,6 +774,7 @@ const issueTask = () =>
     title: "Export",
     origin: issueOrigin,
     baseBranch: null,
+    localBranch: null,
     worktreePath: null,
     worktreeRemovedAt: null,
   }) as Task;

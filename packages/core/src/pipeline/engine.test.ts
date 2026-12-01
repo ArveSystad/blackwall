@@ -586,6 +586,65 @@ describe("pipeline engine", () => {
     expect([a, b, c, d].map((t) => task(t.id).gate)).toEqual(Array(4).fill("plan-approval"));
   });
 
+  describe("tasks on one pull request", () => {
+    function gated() {
+      const gates = new Map<string, () => void>();
+      const stages: StageHandlers = {
+        ...createDefaultStages(),
+        inform: (ctx) =>
+          new Promise<void>((resolve) => {
+            gates.set(ctx.task.id, resolve);
+          }),
+        "plan-review": async () => ({ openQuestions: 0, satisfied: true }),
+      };
+      return { gates, stages };
+    }
+    const onPr = (patch: Parameters<typeof seedTask>[0] = {}) =>
+      seedTask({ origin: prOrigin(), mode: "work", ...patch });
+
+    it("runs one at a time before their branch is known, unless parallel", async () => {
+      const { gates, stages } = gated();
+      const h = harness(() => ({}), { stages });
+      const first = onPr();
+      const waits = onPr();
+      const parallel = onPr({ parallel: true });
+      for (const t of [first, waits, parallel]) h.engine.enqueue(t.id);
+
+      await vi.waitFor(() =>
+        expect([...gates.keys()].sort()).toEqual([first.id, parallel.id].sort()),
+      );
+      expect(h.engine.queuedTaskIds()).toEqual([waits.id]);
+      expect(task(waits.id).status).toBe("queued");
+
+      // It waits behind the parallel task as well.
+      gates.get(first.id)!();
+      await vi.waitFor(() => expect(task(first.id).status).toBe("needs-you"));
+      expect(h.engine.queuedTaskIds()).toEqual([waits.id]);
+      gates.get(parallel.id)!();
+      await vi.waitFor(() => expect(gates.has(waits.id)).toBe(true));
+      gates.get(waits.id)!();
+      await settle(h.engine);
+    });
+
+    it("keeps the lane and the parallel choice on recovery", async () => {
+      const { gates, stages } = gated();
+      const first = onPr();
+      const waits = onPr();
+      const parallel = onPr({ parallel: true });
+      const h = harness(() => ({}), { stages });
+      h.engine.recover();
+
+      await vi.waitFor(() =>
+        expect([...gates.keys()].sort()).toEqual([first.id, parallel.id].sort()),
+      );
+      expect(h.engine.queuedTaskIds()).toEqual([waits.id]);
+      for (const t of [first, parallel]) gates.get(t.id)!();
+      await vi.waitFor(() => expect(gates.has(waits.id)).toBe(true));
+      gates.get(waits.id)!();
+      await settle(h.engine);
+    });
+  });
+
   it("marks running tasks interrupted and schedules queued ones on recovery", async () => {
     const running = seedTask();
     const queued = seedTask();

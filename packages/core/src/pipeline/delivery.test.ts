@@ -125,8 +125,10 @@ async function seed(
   await git.createWorktree({
     repoPath,
     worktreePath,
-    branch: patch.branch,
-    checkout: existing ? { kind: "existing", fetch: true } : { kind: "new" },
+    branch: patch.localBranch ?? patch.branch,
+    checkout: existing
+      ? { kind: "existing", fetch: true, remoteBranch: patch.branch }
+      : { kind: "new" },
   });
   for (let i = 0; i < commits; i += 1) commit(worktreePath, `f${i}.txt`, `${i}\n`);
   const task = r.tasks.update(created.id, { worktreePath });
@@ -1038,6 +1040,23 @@ describe("pull request tasks", () => {
       "initial",
     ]);
     expect(ports.commentOnPullRequest).toHaveBeenCalledWith(task, "Logins reject wrong passwords.");
+  });
+
+  it("pushes a task's own local branch to the PR branch", async () => {
+    const { task, run: runRow } = await seed(
+      { branch: "feature/pr", localBranch: "feature/pr--t1", origin: pr, mode: "work" },
+      { existing: true },
+    );
+    const { deliverer: d } = deliverer();
+    await deliver(d, task, runRow, { actions: ["push-branch"], squash: true });
+    expect(subjects(originPath, "feature/pr")).toEqual([
+      "chore: Fix login",
+      "author's work",
+      "initial",
+    ]);
+    expect(run(repoPath, "rev-parse", "feature/pr--t1")).toBe(
+      run(originPath, "rev-parse", "feature/pr"),
+    );
   });
 
   describe("when the author pushed to the PR meanwhile", () => {

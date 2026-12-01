@@ -2,7 +2,13 @@ import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import type { Task } from "@blackwall/shared";
 import type { Repositories } from "../db/repositories.js";
-import { archivedRefFor, branchForTask, worktreePathFor } from "../git/branches.js";
+import {
+  archivedRefFor,
+  branchForTask,
+  localBranchOf,
+  prLocalBranch,
+  worktreePathFor,
+} from "../git/branches.js";
 import { errorMessage } from "../git/errors.js";
 import type { GitService } from "../git/service.js";
 import type { PreparedWorkspace } from "./engine.js";
@@ -163,16 +169,30 @@ export function createWorkspacePreparer({
     }
     const worktreePath = task.worktreePath ?? worktreePathFor(repo.path, task.id);
     const isPr = task.origin.kind === "github-pr";
-    const baseBranch = isPr ? (task.baseBranch ?? (await baseBranchFor?.(task))) : undefined;
+    if (!isPr) {
+      await git.createWorktree({
+        repoPath: repo.path,
+        worktreePath,
+        branch,
+        checkout: { kind: "new", base: repo.defaultBranch },
+      });
+      return { branch, worktreePath, baseBranch: null };
+    }
+    const baseBranch = task.baseBranch ?? (await baseBranchFor?.(task));
+    // Its own local branch, so several tasks can each check out the same PR.
+    const localBranch = task.localBranch ?? prLocalBranch(branch, task.id);
     await git.createWorktree({
       repoPath: repo.path,
       worktreePath,
-      branch,
-      checkout: isPr
-        ? { kind: "existing", fetch: true, ...(baseBranch ? { base: baseBranch } : {}) }
-        : { kind: "new", base: repo.defaultBranch },
+      branch: localBranch,
+      checkout: {
+        kind: "existing",
+        fetch: true,
+        remoteBranch: branch,
+        ...(baseBranch ? { base: baseBranch } : {}),
+      },
     });
-    return { branch, worktreePath, baseBranch: baseBranch ?? null };
+    return { branch, localBranch, worktreePath, baseBranch: baseBranch ?? null };
   };
 }
 
@@ -241,8 +261,9 @@ export interface PrHeadSync {
  */
 export function createPrHeadSync({ git, repos }: PrHeadSyncOptions): PrHeadSync {
   const workspace = (task: Task) => {
-    if (!task.worktreePath || !task.branch) throw new Error("The task has no worktree");
-    return { worktreePath: task.worktreePath, branch: task.branch };
+    const branch = localBranchOf(task);
+    if (!task.worktreePath || !branch) throw new Error("The task has no worktree");
+    return { worktreePath: task.worktreePath, branch };
   };
   return {
     async fetch(task) {
@@ -274,9 +295,18 @@ export interface WorkspaceRemoverOptions {
 }
 
 /**
+ * The local branch a task owns and that goes when it is deleted: the task's
+ * branch, or a PR task's own local branch. A PR's head branch is never one.
+ */
+function ownedBranch(task: Task): string | undefined {
+  return (task.origin.kind === "github-pr" ? task.localBranch : task.branch) ?? undefined;
+}
+
+/**
  * Removes a deleted task's worktree and deletes its local branch. PR tasks
- * work on the PR's existing branch, so only their worktree goes; so does a
- * delivered task's (`keepBranch`), whose branch may hold unpushed commits. The
+ * work on the PR's existing branch, so only their worktree and their own
+ * local branch (if any) go; a delivered task (`keepBranch`) keeps its branch,
+ * which may hold unpushed commits. The
  * repo's default branch and other protected branches are refused by the git
  * service. An in-repo task's folder is the repo itself and is never removed:
  * see {@link GitService.leaveBranch}. Its claim on the folder is released.
@@ -288,10 +318,7 @@ export function createWorkspaceRemover({ git, repos, claims }: WorkspaceRemoverO
       claims.release(task.repoId, task.id);
       return;
     }
-    const deleteBranch =
-      options?.keepBranch || task.origin.kind === "github-pr" || !task.branch
-        ? undefined
-        : task.branch;
+    const deleteBranch = options?.keepBranch ? undefined : ownedBranch(task);
     if (task.inRepo) {
       try {
         if (task.branch) {
@@ -368,7 +395,8 @@ export interface WorkspaceArchiver {
   restore(task: Task): Promise<{ worktreePath: string; branch: string | null }>;
   /**
    * Cleans up after a removed task is deleted: a leftover folder, its branch
-   * (unless `keepBranch` or a PR task) and the hidden ref. With `keepBranch`,
+   * (unless `keepBranch`; PR tasks: only their own local branch) and the
+   * hidden ref. With `keepBranch`,
    * a branch archiving deleted is recreated from the ref.
    */
   forget(task: Task, options?: { keepBranch?: boolean }): Promise<void>;
@@ -429,7 +457,7 @@ export function createWorkspaceArchiver({
     worktreePath: string,
   ): Promise<string | null> {
     if (existsSync(worktreePath)) return git.headSha(worktreePath);
-    const branch = task.branch ?? branchForTask({ kind: "free-text", taskId: task.id });
+    const branch = localBranchOf(task) ?? branchForTask({ kind: "free-text", taskId: task.id });
     for (const ref of [archivedRefFor(task.id), `refs/heads/${branch}`]) {
       if (await git.refExists(repoPath, ref)) return git.headSha(repoPath, ref);
     }
@@ -503,9 +531,12 @@ export function createWorkspaceArchiver({
         await git.createWorktree({
           repoPath: repo.path,
           worktreePath,
-          branch,
+          // A PR task checks its own local branch out again, tracking the PR head.
+          branch: localBranchOf(task) ?? branch,
           checkout:
-            task.origin.kind === "github-pr" ? { kind: "existing" } : { kind: "new", base: ref },
+            task.origin.kind === "github-pr"
+              ? { kind: "existing", remoteBranch: branch }
+              : { kind: "new", base: ref },
         });
         await git.deleteRef(repo.path, ref);
         return { worktreePath, branch };
@@ -517,7 +548,7 @@ export function createWorkspaceArchiver({
       if (!repo) return;
       await serial(repo.id, async () => {
         const ref = archivedRefFor(task.id);
-        const deleteBranch = options?.keepBranch ? undefined : branchToDelete(task);
+        const deleteBranch = options?.keepBranch ? undefined : ownedBranch(task);
         if (task.worktreePath) {
           await clearLeftover(repo.path, task.worktreePath).catch(() => undefined);
         }

@@ -192,11 +192,15 @@ export const tasks = sqliteTable(
     branch: text("branch"),
     /** PR tasks: the pull request's base branch when the worktree was created; the fork point for its diffs. */
     baseBranch: text("base_branch"),
+    /** PR tasks: the task's own local branch checked out in its worktree, tracking `branch` on origin; null when the worktree is on `branch` itself (other tasks, older PR tasks). */
+    localBranch: text("local_branch"),
     worktreePath: text("worktree_path"),
     /** Set when archiving removed (or partly removed) the worktree; its head is kept at refs/blackwall/archived/<id>. */
     worktreeRemovedAt: timestamp("worktree_removed_at"),
     /** Works in the repo's own folder on its branch instead of a separate worktree. */
     inRepo: integer("in_repo", { mode: "boolean" }).notNull().default(false),
+    /** Runs even while another task on the same branch or pull request runs; chosen when the task is started. */
+    parallel: integer("parallel", { mode: "boolean" }).notNull().default(false),
     status: text("status", { enum: TASK_STATUSES }).notNull().default("queued"),
     /** Current pipeline stage; null before the first step starts. */
     stage: text("stage", { enum: STAGES }),

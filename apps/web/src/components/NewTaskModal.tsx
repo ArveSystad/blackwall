@@ -92,6 +92,7 @@ import { MultiSelectMenu } from "./ui/multi-select-menu";
 import { Select } from "./ui/select";
 import { SelectMenu, SelectMenuContent, SelectMenuTrigger } from "./ui/select-menu";
 import { Textarea } from "./ui/textarea";
+import { useSameBranchChoice } from "./use-same-branch-choice";
 import { useStackChoice } from "./use-stack-choice";
 
 type Lookup<T> =
@@ -475,6 +476,7 @@ function NewTaskForm({
   const navigate = useNavigate();
   const withCredential = useWithCredential();
   const { askStack, dialog: stackDialog } = useStackChoice();
+  const { askSameBranch, dialog: sameBranchDialog } = useSameBranchChoice();
   const repos = useQuery(reposQuery);
   const agents = useQuery(agentsQuery);
   const connections = useQuery(connectionsQuery);
@@ -765,7 +767,13 @@ function NewTaskForm({
         async () => {
           const stackSiblings = await askStack(resolved);
           if (stackSiblings === "cancel") return null;
-          const withStack = stackSiblings === undefined ? input : { ...input, stackSiblings };
+          const parallel = await askSameBranch(resolved, repoId);
+          if (parallel === "cancel") return null;
+          const withStack = {
+            ...input,
+            ...(stackSiblings === undefined ? {} : { stackSiblings }),
+            ...(parallel ? { parallel } : {}),
+          };
           // A voice draft is created through its claim on the server, so only once.
           return voiceDraft
             ? submitVoiceDraft(voiceDraft.id, withStack)
@@ -804,13 +812,16 @@ function NewTaskForm({
 
   // 1 / 2 / 3 / 4 pick a shown origin while no text field has focus.
   const editing = item !== undefined;
-  useWindowKeydown((event) => {
-    if (!isPlainKey(event) || isTypingTarget(event.target)) return;
-    const index = ["1", "2", "3", "4"].indexOf(event.key);
-    if (index === -1 || index >= origins.length) return;
-    event.preventDefault();
-    setKindChoice(origins[index]!.value);
-  }, !editing && !stackDialog);
+  useWindowKeydown(
+    (event) => {
+      if (!isPlainKey(event) || isTypingTarget(event.target)) return;
+      const index = ["1", "2", "3", "4"].indexOf(event.key);
+      if (index === -1 || index >= origins.length) return;
+      event.preventDefault();
+      setKindChoice(origins[index]!.value);
+    },
+    !editing && !stackDialog && !sameBranchDialog,
+  );
 
   const heading = item ? "Edit backlog item" : "New task";
   const itemRepo = item && (repos.data ?? []).find((r) => r.id === item.repoId);
@@ -1274,6 +1285,7 @@ function NewTaskForm({
         </Button>
       </DialogFooter>
       {stackDialog}
+      {sameBranchDialog}
     </form>
   );
 }

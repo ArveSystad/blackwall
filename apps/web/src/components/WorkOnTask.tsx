@@ -9,12 +9,14 @@ import { errorMessage } from "../settings-forms";
 import { SpinnerIcon } from "./icons";
 import { Button } from "./ui/button";
 import { ErrorText } from "./ui/field";
+import { useSameBranchChoice } from "./use-same-branch-choice";
 import { useStackChoice } from "./use-stack-choice";
 
 /**
  * Adds the item with defaults to its repo's backlog; the server starts it at
  * once when that backlog runs. The row then links to what was created. A PR
- * of a stack first asks whether to review the whole stack.
+ * of a stack first asks whether to review the whole stack, and a PR another
+ * task is working on whether to run now or wait for it.
  */
 export function WorkOnTask({
   origin,
@@ -32,6 +34,7 @@ export function WorkOnTask({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { askStack, dialog } = useStackChoice();
+  const { askSameBranch, dialog: sameBranchDialog } = useSameBranchChoice();
 
   async function work() {
     if (pending) return;
@@ -43,11 +46,14 @@ export function WorkOnTask({
         async () => {
           const stackSiblings = await askStack(origin);
           if (stackSiblings === "cancel") return null;
+          const parallel = await askSameBranch(origin, repoId);
+          if (parallel === "cancel") return null;
           return createBacklogItem(repoId, {
             origin,
             mode,
             start: true,
             ...(stackSiblings === undefined ? {} : { stackSiblings }),
+            ...(parallel ? { parallel } : {}),
           });
         },
       );
@@ -89,6 +95,7 @@ export function WorkOnTask({
       </Button>
       {error && <ErrorText className="max-w-60 text-right">{error}</ErrorText>}
       {dialog}
+      {sameBranchDialog}
     </span>
   );
 }

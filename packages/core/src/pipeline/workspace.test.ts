@@ -53,6 +53,7 @@ const task = (patch: Partial<Task>) =>
     repoId: "r1",
     branch: null,
     baseBranch: null,
+    localBranch: null,
     worktreePath: null,
     worktreeRemovedAt: null,
     ...patch,
@@ -104,9 +105,14 @@ describe("createWorkspacePreparer", () => {
       number: 7,
       connectionId: null,
     };
-    await prepare(task({ origin, branch: "fix-login" }));
+    const ws = await prepare(task({ origin, branch: "fix-login" }));
+    // Its own local branch, tracking the PR head on origin.
+    expect(ws).toMatchObject({ branch: "fix-login", localBranch: "fix-login--t1" });
     expect(createWorktree).toHaveBeenCalledWith(
-      expect.objectContaining({ branch: "fix-login", checkout: { kind: "existing", fetch: true } }),
+      expect.objectContaining({
+        branch: "fix-login--t1",
+        checkout: { kind: "existing", fetch: true, remoteBranch: "fix-login" },
+      }),
     );
     await expect(prepare(task({ origin }))).rejects.toThrow(/branch is not known/);
   });
@@ -126,13 +132,14 @@ describe("createWorkspacePreparer", () => {
     const ws = await prepare(task({ origin: prOrigin, branch: "feature/b" }));
     expect(ws).toEqual({
       branch: "feature/b",
+      localBranch: "feature/b--t1",
       worktreePath: worktreePathFor("/code/app", "t1"),
       baseBranch: "feature/a",
     });
     expect(createWorktree).toHaveBeenCalledWith(
       expect.objectContaining({
-        branch: "feature/b",
-        checkout: { kind: "existing", fetch: true, base: "feature/a" },
+        branch: "feature/b--t1",
+        checkout: { kind: "existing", fetch: true, remoteBranch: "feature/b", base: "feature/a" },
       }),
     );
   });
@@ -142,8 +149,29 @@ describe("createWorkspacePreparer", () => {
     const ws = await prepare(task({ origin: prOrigin, branch: "feature/b" }));
     expect(ws.baseBranch).toBeNull();
     expect(createWorktree).toHaveBeenCalledWith(
-      expect.objectContaining({ checkout: { kind: "existing", fetch: true } }),
+      expect.objectContaining({
+        checkout: { kind: "existing", fetch: true, remoteBranch: "feature/b" },
+      }),
     );
+  });
+
+  it("keeps a PR task's local branch once it has one", async () => {
+    const { prepare, createWorktree } = preparer();
+    const ws = await prepare(
+      task({ origin: prOrigin, branch: "feature/b", localBranch: "feature/b--older" }),
+    );
+    expect(ws.localBranch).toBe("feature/b--older");
+    expect(createWorktree).toHaveBeenCalledWith(
+      expect.objectContaining({ branch: "feature/b--older" }),
+    );
+  });
+
+  it("gives two tasks on one PR their own local branches", async () => {
+    const { prepare } = preparer();
+    const a = await prepare(task({ id: "aaaaaaaa-1", origin: prOrigin, branch: "feature/b" }));
+    const b = await prepare(task({ id: "bbbbbbbb-2", origin: prOrigin, branch: "feature/b" }));
+    expect([a.localBranch, b.localBranch]).toEqual(["feature/b--aaaaaaaa", "feature/b--bbbbbbbb"]);
+    expect(a.worktreePath).not.toBe(b.worktreePath);
   });
 
   it("does not ask baseBranchFor again when the PR task has a base branch", async () => {
@@ -155,7 +183,9 @@ describe("createWorkspacePreparer", () => {
     expect(ws.baseBranch).toBe("feature/a");
     expect(baseBranchFor).not.toHaveBeenCalled();
     expect(createWorktree).toHaveBeenCalledWith(
-      expect.objectContaining({ checkout: { kind: "existing", fetch: true, base: "feature/a" } }),
+      expect.objectContaining({
+        checkout: { kind: "existing", fetch: true, remoteBranch: "feature/b", base: "feature/a" },
+      }),
     );
   });
 
@@ -269,6 +299,21 @@ describe("createPrHeadSync", () => {
     );
   });
 
+  it("fetches the PR head and moves the task's own local branch", async () => {
+    const { sync, fetchBranch, moveBranchTo } = prHead();
+    const own = { ...pr, localBranch: "feature/pr--t1" };
+    await sync.fetch(own);
+    expect(fetchBranch).toHaveBeenCalledWith("/wt/pr", "feature/pr");
+    await sync.moveTo(own, "sha-remote", "sha-local");
+    expect(moveBranchTo).toHaveBeenCalledWith(
+      "/wt/pr",
+      "feature/pr--t1",
+      "sha-remote",
+      "sha-local",
+      "main",
+    );
+  });
+
   it("fetches in the repo once archiving removed the worktree, even with a leftover", async () => {
     const { sync, fetchBranch } = prHead();
     const removed = { worktreeRemovedAt: new Date() };
@@ -326,6 +371,37 @@ describe("createWorkspaceRemover", () => {
     };
     await remove(task({ origin, branch: "fix-login", worktreePath: "/wt" }));
     expect(removeWorktree).toHaveBeenCalledWith({
+      repoPath: "/code/app",
+      worktreePath: "/wt",
+      mainBranch: "main",
+    });
+  });
+
+  it("deletes a PR task's own local branch unless asked to keep it", async () => {
+    const { remove, removeWorktree } = remover();
+    const origin = {
+      kind: "github-pr" as const,
+      url: "https://github.com/acme/app/pull/7",
+      owner: "acme",
+      repo: "app",
+      number: 7,
+      connectionId: null,
+    };
+    const pr = task({
+      origin,
+      branch: "fix-login",
+      localBranch: "fix-login--t1",
+      worktreePath: "/wt",
+    });
+    await remove(pr);
+    expect(removeWorktree).toHaveBeenLastCalledWith({
+      repoPath: "/code/app",
+      worktreePath: "/wt",
+      deleteBranch: "fix-login--t1",
+      mainBranch: "main",
+    });
+    await remove(pr, { keepBranch: true });
+    expect(removeWorktree).toHaveBeenLastCalledWith({
       repoPath: "/code/app",
       worktreePath: "/wt",
       mainBranch: "main",
@@ -686,6 +762,59 @@ describe("createWorkspaceArchiver", () => {
     await archiver().archive(t);
     expect(existsSync(t.worktreePath!)).toBe(false);
     expect(refOf("refs/heads/fix-login")).not.toBeNull();
+  });
+
+  describe("a PR task on its own local branch", () => {
+    async function prTask(): Promise<Task> {
+      sh(repoPath, "branch", "fix-login");
+      const t = await started("t1", {
+        branch: "fix-login--t1",
+        origin: {
+          kind: "github-pr",
+          url: "https://github.com/acme/app/pull/7",
+          owner: "acme",
+          repo: "app",
+          number: 7,
+          connectionId: null,
+        },
+      });
+      return { ...t, branch: "fix-login", localBranch: "fix-login--t1" };
+    }
+
+    it("keeps its local branch on archive and checks it out again on restore", async () => {
+      const t = await prTask();
+      const head = headOf(t);
+      const archive = archiver();
+      await archive.archive(t);
+      expect(refOf("refs/heads/fix-login--t1")).toBe(head);
+      const restored = await archive.restore({
+        ...t,
+        worktreePath: null,
+        worktreeRemovedAt: new Date(),
+      });
+      expect(restored).toEqual({
+        worktreePath: worktreePathFor(repoPath, "t1"),
+        branch: "fix-login",
+      });
+      expect(sh(restored.worktreePath, "symbolic-ref", "--short", "HEAD")).toBe("fix-login--t1");
+      expect(sh(restored.worktreePath, "rev-parse", "HEAD")).toBe(head);
+    });
+
+    it("takes the archived head from its local branch when the folder is missing", async () => {
+      const t = await prTask();
+      const head = headOf(t);
+      rmSync(t.worktreePath!, { recursive: true, force: true });
+      await expect(archiver().archive(t)).resolves.toEqual({ sha: head });
+    });
+
+    it("deletes its local branch on forget, never the PR head", async () => {
+      const t = await prTask();
+      const archive = archiver();
+      await archive.archive(t);
+      await archive.forget({ ...t, worktreePath: null, worktreeRemovedAt: new Date() });
+      expect(refOf("refs/heads/fix-login--t1")).toBeNull();
+      expect(refOf("refs/heads/fix-login")).not.toBeNull();
+    });
   });
 
   /** How many worktrees git has registered, the repo folder included. */

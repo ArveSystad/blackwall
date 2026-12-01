@@ -25,6 +25,7 @@ import {
   type ChatStateRepo,
 } from "../agents/prompts.js";
 import type { Repositories } from "../db/repositories.js";
+import { localBranchOf } from "../git/branches.js";
 import { TaskNotFoundError, TaskStateError } from "../pipeline/engine.js";
 import { referenceReposFrom, referenceReposOf, RepoNotFoundError } from "../repos/service.js";
 import { draftReply } from "./draft.js";
@@ -324,7 +325,7 @@ export function createChatService({
               ? {
                   worktree: {
                     path: worktreePath,
-                    branch: focusTask.branch,
+                    branch: localBranchOf(focusTask),
                     base: focusTask.baseBranch ?? repo.defaultBranch,
                   },
                 }

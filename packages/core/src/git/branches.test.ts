@@ -1,6 +1,13 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { branchForTask, prBranchName, slugify, worktreePathFor } from "./branches.js";
+import {
+  branchForTask,
+  localBranchOf,
+  prBranchName,
+  prLocalBranch,
+  slugify,
+  worktreePathFor,
+} from "./branches.js";
 
 describe("slugify", () => {
   it("lower-cases, hyphenates and strips accents", () => {
@@ -69,5 +76,21 @@ describe("prBranchName", () => {
 describe("worktreePathFor", () => {
   it("puts the worktree in a sibling <repo>.worktrees folder", () => {
     expect(worktreePathFor(join("code", "app"), "t1")).toBe(join("code", "app.worktrees", "t1"));
+  });
+});
+
+describe("prLocalBranch", () => {
+  it("suffixes the PR head branch with the task id's first eight characters", () => {
+    expect(prLocalBranch("feature/abc-123-login", "0b135404-eeb0-4c23-b821-c9262eef27d1")).toBe(
+      "feature/abc-123-login--0b135404",
+    );
+  });
+});
+
+describe("localBranchOf", () => {
+  it("prefers the task's own local branch and falls back to its branch", () => {
+    expect(localBranchOf({ branch: "head", localBranch: "head--12345678" })).toBe("head--12345678");
+    expect(localBranchOf({ branch: "head", localBranch: null })).toBe("head");
+    expect(localBranchOf({ branch: null, localBranch: null })).toBeNull();
   });
 });

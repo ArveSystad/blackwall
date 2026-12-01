@@ -91,6 +91,8 @@ export interface BacklogPromotion {
 export function promoteBacklogItem(
   item: BacklogItem,
   { pipeline, newTask, backlogItems, broadcast }: BacklogPromotion,
+  /** `parallel`: PR items only, run even while another task on the PR runs; default waits. */
+  { parallel = false }: { parallel?: boolean } = {},
 ): Task {
   const current = backlogItems.get(item.id);
   if (!current || current.status === "promoted") {
@@ -119,6 +121,7 @@ export function promoteBacklogItem(
     referenceRepoIds,
     triageMode,
     inRepo,
+    parallel,
   });
   backlogItems.markPromoted(item.id, task.id);
   broadcast({ type: "backlog.changed", payload: { repoId } });
@@ -399,7 +402,7 @@ export async function addBacklogItem(
   if (input.referenceRepoIds) {
     checkReferenceRepoIds(repos, repoId, input.referenceRepoIds);
   }
-  const { start, startComment, stackSiblings, ...parsed } = input;
+  const { start, startComment, stackSiblings, parallel, ...parsed } = input;
   // Only the server links a PR to its stack.
   const values = { ...parsed, origin: withoutStack(parsed.origin) };
   // Everything that can fail runs before the insert, so retries add no duplicates.
@@ -421,7 +424,12 @@ export async function addBacklogItem(
   if (startsNow && pipeline && newTask) {
     try {
       // Announces the change itself.
-      promoteBacklogItem(item, { pipeline, newTask, backlogItems, broadcast });
+      // Like the start comment, the parallel choice applies only to a task that starts now.
+      promoteBacklogItem(
+        item,
+        { pipeline, newTask, backlogItems, broadcast },
+        parallel ? { parallel } : {},
+      );
       item = backlogItems.get(item.id) ?? item;
     } catch (error) {
       // Never announced, so clients never saw it.

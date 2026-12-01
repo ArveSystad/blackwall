@@ -257,7 +257,7 @@ export function queueTask(
   newTask: NewTaskServices,
   input: QueuedTaskInput,
 ): Task {
-  const { title, origin, mode, repoId, freeText, triageMode, inRepo } = input;
+  const { title, origin, mode, repoId, freeText, triageMode, inRepo, parallel } = input;
   const repo = newTask.repos.use(repoId);
   const agents = newTask.resolveRoles(input.agents);
   const cli = repo.defaultCli;
@@ -274,6 +274,7 @@ export function queueTask(
     referenceRepoIds: input.referenceRepoIds ?? repo.referenceRepoIds,
     triageMode,
     inRepo,
+    parallel: parallel ?? false,
   });
 }
 
