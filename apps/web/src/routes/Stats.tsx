@@ -1,21 +1,30 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { CARD_MARGIN, cardLeft } from "../agent-dots";
 import { GridBackdrop } from "../components/GridBackdrop";
 import { BackIcon, RepoIcon, WallIcon } from "../components/icons";
 import { ORIGINS } from "../components/origins";
 import { Button } from "../components/ui/button";
 import { Kbd } from "../components/ui/kbd";
+import { Select } from "../components/ui/select";
 import { useEscapeTo } from "../keyboard";
 import { cn } from "../lib/utils";
 import { doneTimesQuery, reposQuery, tasksQuery, usageQuery } from "../query";
 import {
+  ACTIVITY_RANGES,
+  activityPeriodLabel,
+  activityTickLabel,
   dayLabel,
+  repoActivityBuckets,
   shortDayLabel,
   STATS_DAYS,
   TASK_TYPES,
   taskStats,
   usageStats,
+  type ActivityBucket,
+  type ActivityRangeKey,
+  type ActivityUnit,
   type TaskStats,
 } from "../stats";
 import { formatCost, formatTokens, usageTitle, type UsageTotal } from "../usage";
@@ -95,6 +104,153 @@ function PerDayChart({ perDay, now }: { perDay: NonNullable<TaskStats["perDay"]>
   );
 }
 
+/** The activity bars' track height (`h-40`), which the hover card is placed from. */
+const ACTIVITY_TRACK_PX = 160;
+const ACTIVITY_CARD_WIDTH = 200;
+
+/**
+ * Agent steps per day, week or month as plain cyan bars. Hovering or
+ * focusing a bar opens a card with its top repos; Escape closes it without
+ * leaving Stats. Tick labels are thinned to about eight, plus the last bar.
+ */
+function ActivityChart({
+  activity,
+  now,
+  rangeLabel,
+  repoName,
+}: {
+  activity: { unit: ActivityUnit; buckets: ActivityBucket[] };
+  now: Date;
+  rangeLabel: string;
+  repoName: (id: string) => string;
+}) {
+  const { unit, buckets } = activity;
+  const most = Math.max(1, ...buckets.map((b) => b.total));
+  const every = Math.ceil(buckets.length / 8);
+  const windowStart = buckets[0]?.start ?? now;
+  const [hovered, setHovered] = useState<number | null>(null);
+  const [focused, setFocused] = useState<number | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+  const active = dismissed ? null : (hovered ?? focused);
+  const cardId = useId();
+
+  const ref = useRef<HTMLDivElement>(null);
+  const [chartWidth, setChartWidth] = useState(0);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setChartWidth(entry.contentRect.width);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const card = active !== null ? buckets[active] : undefined;
+  const cardWidth = Math.min(ACTIVITY_CARD_WIDTH, chartWidth - 2 * CARD_MARGIN);
+  const height = (total: number) => Math.max((total / most) * ACTIVITY_TRACK_PX, 2);
+
+  return (
+    <div ref={ref} className="relative">
+      <ol
+        aria-label={`Agent steps per ${unit}, ${rangeLabel}`}
+        className={cn(
+          "m-0 flex list-none items-end p-0",
+          buckets.length > 31 ? "gap-px" : "gap-1.5",
+        )}
+      >
+        {buckets.map((bucket, i) => {
+          const period = activityPeriodLabel(bucket, unit, now);
+          const top = bucket.top.map((r) => `${repoName(r.repoId)} ${r.count}`).join(", ");
+          const showTick = i % every === 0 || i === buckets.length - 1;
+          return (
+            // Keyed by start, so live updates only change the height and a new bar animates in.
+            <li
+              key={bucket.start.toISOString()}
+              tabIndex={0}
+              aria-describedby={active === i ? cardId : undefined}
+              className="flex min-w-0 flex-1 flex-col items-center outline-none focus-visible:shadow-ring"
+              onPointerEnter={(event) => {
+                if (event.pointerType === "touch") return;
+                setHovered(i);
+                setDismissed(false);
+              }}
+              onPointerLeave={() => setHovered((h) => (h === i ? null : h))}
+              onFocus={() => {
+                setFocused(i);
+                setDismissed(false);
+              }}
+              onBlur={() => setFocused((f) => (f === i ? null : f))}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && active !== null) {
+                  event.preventDefault();
+                  setDismissed(true);
+                }
+              }}
+            >
+              <span className="sr-only">
+                {period}: {bucket.total} steps{top && `; top: ${top}`}
+              </span>
+              <div aria-hidden="true" className="flex w-full flex-col items-center gap-1.5">
+                <div className="flex h-40 w-full items-end">
+                  <div
+                    className={cn(
+                      "w-full origin-bottom animate-bar-grow transition-opacity",
+                      bucket.total > 0 ? "bg-cyan" : "bg-border-strong",
+                      active !== null && active !== i && "opacity-70",
+                    )}
+                    style={{ height: height(bucket.total) }}
+                  />
+                </div>
+                <span
+                  className={cn(
+                    "mono h-4 text-label whitespace-nowrap text-muted-foreground",
+                    !showTick && "invisible",
+                  )}
+                >
+                  {showTick ? activityTickLabel(bucket, unit, now, windowStart) : ""}
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {card && active !== null && chartWidth > 0 && (
+        <div
+          id={cardId}
+          role="tooltip"
+          style={{
+            left: cardLeft(((active + 0.5) / buckets.length) * chartWidth, cardWidth, chartWidth),
+            top: ACTIVITY_TRACK_PX - height(card.total) - CARD_MARGIN,
+            width: cardWidth,
+          }}
+          className="pointer-events-none absolute z-30 -translate-y-full drop-shadow-pop"
+        >
+          {/* The pop sits on the unclipped tooltip: clip-path drops the panel's own shadow. */}
+          <div className="bw-chamfer flex flex-col gap-1 bg-popover p-3 text-left">
+            <span className="font-medium text-foreground-strong">
+              {activityPeriodLabel(card, unit, now)}
+            </span>
+            <span className="mono text-meta text-muted-foreground">{card.total} agent steps</span>
+            {card.top.length > 0 && (
+              <ul className="m-0 mt-1 flex list-none flex-col gap-0.5 p-0">
+                {card.top.map((r) => (
+                  <li key={r.repoId} className="flex items-baseline gap-3 text-meta">
+                    <span className="min-w-0 flex-1 truncate text-foreground">
+                      {repoName(r.repoId)}
+                    </span>
+                    <span className="mono text-foreground-strong">{r.count}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Usage rows: a label, then tokens and cost, with the breakdown as the tooltip. */
 function UsageList({
   label,
@@ -132,7 +288,8 @@ function UsageList({
 /**
  * Stats replaces both panes: how many tasks were resolved, of which types,
  * across how many repos, and per day over the last {@link STATS_DAYS} days;
- * then the tokens and cost the agents used per day and per repo.
+ * then the tokens and cost the agents used per day and per repo, and the
+ * agent steps per repo over a chosen range (30 days by default, not saved).
  */
 export function Stats() {
   const navigate = useNavigate();
@@ -140,15 +297,18 @@ export function Stats() {
   const doneTimes = useQuery(doneTimesQuery);
   const repos = useQuery(reposQuery);
   const usage = useQuery(usageQuery);
+  const [range, setRange] = useState<ActivityRangeKey>("30");
+  const rangeLabel = ACTIVITY_RANGES.find((r) => r.key === range)!.label;
   // Recounted whenever a live event changes the tasks, done times or usage.
-  const { now, stats, used } = useMemo(() => {
+  const { now, stats, used, activity } = useMemo(() => {
     const now = new Date();
     return {
       now,
       stats: tasks.data && taskStats(tasks.data, doneTimes.data, now),
       used: tasks.data && usage.data && usageStats(usage.data, tasks.data, now),
+      activity: tasks.data && usage.data && repoActivityBuckets(usage.data, tasks.data, now, range),
     };
-  }, [tasks.data, doneTimes.data, usage.data]);
+  }, [tasks.data, doneTimes.data, usage.data, range]);
   const repoName = (id: string) => repos.data?.find((r) => r.id === id)?.name ?? id;
 
   useEscapeTo(() => void navigate({ to: "/" }));
@@ -281,6 +441,50 @@ export function Stats() {
                     )}
                   </section>
                 )}
+
+                <section className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="label m-0 text-muted-foreground">
+                      Repo activity · {rangeLabel}
+                    </h2>
+                    <Select
+                      aria-label="Activity range"
+                      className="w-28"
+                      value={range}
+                      onChange={(event) => setRange(event.target.value as ActivityRangeKey)}
+                    >
+                      {ACTIVITY_RANGES.map((r) => (
+                        <option key={r.key} value={r.key}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  {usage.isPending ? (
+                    <Message title="Reading activity logs…" />
+                  ) : usage.isError ? (
+                    <Message title="Could not load usage">
+                      {usage.error.message}{" "}
+                      <Button variant="ghost" size="sm" onClick={() => void usage.refetch()}>
+                        Retry
+                      </Button>
+                    </Message>
+                  ) : (
+                    activity &&
+                    (activity.buckets.every((b) => b.total === 0) ? (
+                      <span className="text-meta text-muted-foreground">
+                        No agent activity in this period
+                      </span>
+                    ) : (
+                      <ActivityChart
+                        activity={activity}
+                        now={now}
+                        rangeLabel={rangeLabel}
+                        repoName={repoName}
+                      />
+                    ))
+                  )}
+                </section>
               </>
             )
           )}

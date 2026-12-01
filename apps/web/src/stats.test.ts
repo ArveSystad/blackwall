@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dayLabel, shortDayLabel, STATS_DAYS, taskStats, taskType, usageStats } from "./stats";
+import {
+  activityPeriodLabel,
+  activityTickLabel,
+  dayLabel,
+  repoActivityBuckets,
+  shortDayLabel,
+  STATS_DAYS,
+  taskStats,
+  taskType,
+  usageStats,
+} from "./stats";
 import { makeTask } from "./test-fixtures";
 
 const pr = {
@@ -161,5 +171,173 @@ describe("usageStats", () => {
       ["r2", 30],
     ]);
     expect(stats.perRepo[1]!.total.costUsd).toBeNull();
+  });
+});
+
+describe("repoActivityBuckets", () => {
+  // `now` is Friday 9 Oct 2026, 15:00 local.
+  const step = (taskId: string, at: Date) => ({
+    taskId,
+    stepId: `${taskId}-${at.getTime()}-${Math.random()}`,
+    at,
+    inputTokens: 0,
+    outputTokens: 1,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: null,
+  });
+
+  it("covers 30 local days ending today, zero-filled, counting steps per repo", () => {
+    const a = makeTask({ repoId: "r1" });
+    const b = makeTask({ repoId: "r2" });
+    const { unit, buckets } = repoActivityBuckets(
+      [
+        step(a.id, new Date(2026, 9, 9, 0, 0)),
+        step(a.id, new Date(2026, 9, 9, 14, 0)),
+        step(b.id, new Date(2026, 9, 9, 9, 0)),
+        step(b.id, new Date(2026, 8, 10, 0, 0)),
+        // Day 31, before the window.
+        step(a.id, new Date(2026, 8, 9, 23, 59)),
+        // A task that is not loaded.
+        step("gone", new Date(2026, 9, 9, 12, 0)),
+      ],
+      [a, b],
+      now,
+      "30",
+    );
+    expect(unit).toBe("day");
+    expect(buckets).toHaveLength(30);
+    expect(buckets[0]!.start).toEqual(new Date(2026, 8, 10));
+    expect(buckets.at(-1)!.start).toEqual(new Date(2026, 9, 9));
+    expect(buckets.at(-1)!.end).toEqual(new Date(2026, 9, 10));
+    expect(buckets.at(-1)!.total).toBe(3);
+    expect(buckets.at(-1)!.top).toEqual([
+      { repoId: "r1", count: 2 },
+      { repoId: "r2", count: 1 },
+    ]);
+    expect(buckets[0]!.total).toBe(1);
+    expect(buckets.slice(1, -1).every((b) => b.total === 0 && b.top.length === 0)).toBe(true);
+  });
+
+  it("lists the top five repos, most first and ties by id, but totals all of them", () => {
+    const tasks = ["r7", "r6", "r5", "r4", "r3", "r2", "r1"].map((repoId) => makeTask({ repoId }));
+    const counts = [1, 1, 2, 2, 3, 1, 4];
+    const rows = tasks.flatMap((t, i) =>
+      Array.from({ length: counts[i]! }, (_, k) => step(t.id, new Date(2026, 9, 9, 10, k))),
+    );
+    const today = repoActivityBuckets(rows, tasks, now, "30").buckets.at(-1)!;
+    expect(today.total).toBe(14);
+    expect(today.top).toEqual([
+      { repoId: "r1", count: 4 },
+      { repoId: "r3", count: 3 },
+      { repoId: "r4", count: 2 },
+      { repoId: "r5", count: 2 },
+      { repoId: "r2", count: 1 },
+    ]);
+  });
+
+  it("buckets 90 days by week from Monday, the first one clipped", () => {
+    const a = makeTask();
+    const { unit, buckets } = repoActivityBuckets(
+      [step(a.id, new Date(2026, 6, 12, 8)), step(a.id, new Date(2026, 9, 5, 0, 0))],
+      [a],
+      now,
+      "90",
+    );
+    expect(unit).toBe("week");
+    // 89 days before 9 Oct is Sun 12 Jul: a one-day first week.
+    expect(buckets[0]!.start).toEqual(new Date(2026, 6, 12));
+    expect(buckets[0]!.end).toEqual(new Date(2026, 6, 13));
+    expect(buckets[0]!.total).toBe(1);
+    expect(buckets.slice(1).every((b) => b.start.getDay() === 1)).toBe(true);
+    expect(buckets.at(-1)!.start).toEqual(new Date(2026, 9, 5));
+    expect(buckets.at(-1)!.end).toEqual(new Date(2026, 9, 12));
+    expect(buckets.at(-1)!.total).toBe(1);
+    expect(buckets).toHaveLength(14);
+  });
+
+  it("buckets 365 days by calendar month", () => {
+    const a = makeTask();
+    const { unit, buckets } = repoActivityBuckets(
+      [step(a.id, new Date(2025, 9, 9, 12)), step(a.id, new Date(2025, 9, 10, 12))],
+      [a],
+      now,
+      "365",
+    );
+    expect(unit).toBe("month");
+    expect(buckets).toHaveLength(13);
+    expect(buckets[0]!.start).toEqual(new Date(2025, 9, 10));
+    expect(buckets[0]!.end).toEqual(new Date(2025, 10, 1));
+    expect(buckets[0]!.total).toBe(1);
+    expect(buckets.at(-1)!.start).toEqual(new Date(2026, 9, 1));
+  });
+
+  it("starts Forever at the month of the earliest counted step", () => {
+    const a = makeTask();
+    const { buckets } = repoActivityBuckets(
+      [
+        step(a.id, new Date(2026, 6, 20)),
+        step(a.id, new Date(2026, 9, 1)),
+        step("gone", new Date(2020, 0, 1)),
+      ],
+      [a],
+      now,
+      "all",
+    );
+    expect(buckets.map((b) => [b.start.getMonth(), b.total])).toEqual([
+      [6, 1],
+      [7, 0],
+      [8, 0],
+      [9, 1],
+    ]);
+    expect(buckets[0]!.start).toEqual(new Date(2026, 6, 1));
+  });
+
+  it("gives Forever with no steps a single empty bucket holding today", () => {
+    const { buckets } = repoActivityBuckets([], [], now, "all");
+    expect(buckets).toHaveLength(1);
+    expect(buckets[0]!.start).toEqual(new Date(2026, 9, 9));
+    expect(buckets[0]!.end).toEqual(new Date(2026, 10, 1));
+    expect(buckets[0]!.total).toBe(0);
+  });
+
+  describe("across a DST change", () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    it("keeps the change day whole", () => {
+      vi.stubEnv("TZ", "Europe/Oslo");
+      const a = makeTask();
+      const { buckets } = repoActivityBuckets(
+        [
+          step(a.id, new Date(2026, 2, 29, 0, 0)),
+          step(a.id, new Date(2026, 2, 29, 23, 59)),
+          step(a.id, new Date(2026, 2, 30, 0, 0)),
+        ],
+        [a],
+        new Date(2026, 2, 31, 12),
+        "30",
+      );
+      expect(buckets.every((b) => b.start.getHours() === 0)).toBe(true);
+      const day = buckets.find((b) => b.start.getDate() === 29 && b.start.getMonth() === 2)!;
+      expect(day.total).toBe(2);
+      expect(day.end).toEqual(new Date(2026, 2, 30));
+    });
+  });
+});
+
+describe("activity labels", () => {
+  it("labels days, weeks and months", () => {
+    expect(activityPeriodLabel({ start: new Date(2026, 9, 9) }, "day", now)).toBe("Today");
+    expect(activityPeriodLabel({ start: new Date(2026, 9, 8) }, "day", now)).toBe("Thu 8 Oct");
+    expect(activityPeriodLabel({ start: new Date(2026, 9, 5) }, "week", now)).toBe("Week of 5 Oct");
+    expect(activityPeriodLabel({ start: new Date(2026, 9, 1) }, "month", now)).toBe("Oct 2026");
+
+    expect(activityTickLabel({ start: new Date(2026, 9, 9) }, "day", now)).toBe("Today");
+    expect(activityTickLabel({ start: new Date(2026, 9, 8) }, "day", now)).toBe("Thu 8");
+    expect(activityTickLabel({ start: new Date(2026, 9, 5) }, "week", now)).toBe("5 Oct");
+    expect(activityTickLabel({ start: new Date(2026, 9, 1) }, "month", now)).toBe("Oct");
+    expect(
+      activityTickLabel({ start: new Date(2026, 9, 1) }, "month", now, new Date(2025, 9, 10)),
+    ).toBe("Oct 26");
   });
 });
