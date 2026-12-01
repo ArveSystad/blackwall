@@ -703,11 +703,12 @@ describe("exploration prompts", () => {
         key: "#12",
         title: "Login fails",
         context: `# Issue #12\n\n${"y".repeat(EXPLORE_ATTACHED_ISSUE_CHARS)}`,
+        repo: { id: "r1", name: "web" },
       },
     });
     const section = full.slice(full.indexOf("### Attached issue"), full.indexOf("## Message"));
-    expect(section).toContain("# Issue #12");
-    expect(section.length).toBeLessThan(EXPLORE_ATTACHED_ISSUE_CHARS + 50);
+    expect(section).toContain("### Attached issue\n\nBelongs to `web` (`r1`)\n\n# Issue #12");
+    expect(section.length).toBeLessThan(EXPLORE_ATTACHED_ISSUE_CHARS + 80);
     expect(section).toContain("…");
 
     const failed = exploreStatePrompt({
@@ -716,7 +717,7 @@ describe("exploration prompts", () => {
       attachedIssue: { key: "ABC-7", title: "Retry queue", context: null },
     });
     expect(failed).toContain(
-      "### Attached issue\n\nABC-7 · Retry queue (details could not be read)\n",
+      "### Attached issue\n\nBelongs to no repo in scope\n\nABC-7 · Retry queue (details could not be read)\n",
     );
   });
 
@@ -726,7 +727,12 @@ describe("exploration prompts", () => {
 
   it("offers only create-task, with a scope repo and references", () => {
     const prompt = exploreSystemPrompt([{ name: "api", path: "/code/api" }]);
-    expect(prompt).toContain("`create-task` `{ title, description, repoId?, referenceRepoIds? }`");
+    expect(prompt).toContain(
+      "`create-task` `{ title, description, repoId?, referenceRepoIds?, fromAttachedIssue? }`",
+    );
+    expect(prompt).toContain(
+      "Set `fromAttachedIssue` to true only when the task is the attached issue's own work",
+    );
     expect(prompt).toContain("Propose no other action kind");
     expect(prompt).not.toContain("`message-task`");
     expect(prompt).not.toContain("`update-repo-env`");

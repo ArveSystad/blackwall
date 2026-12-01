@@ -7,6 +7,7 @@ import {
   chatReplyJsonSchema,
   chatReplySchema,
   cliEnvFor,
+  explorationIssueInRepo,
   originRef,
   remoteHost,
   type AgentCli,
@@ -484,6 +485,7 @@ export function createChatService({
   ) {
     const home = scopeRepos[0]!;
     const unarchived = tasks.list().filter((t) => t.archivedAt === null);
+    const issueRepo = issue ? scopeRepos.find((r) => explorationIssueInRepo(issue, r)) : undefined;
     const state = {
       repos: scopeRepos.map((r, i) => ({
         id: r.id,
@@ -494,7 +496,14 @@ export function createChatService({
         issues: issues[i] ?? [],
       })),
       ...(issue
-        ? { attachedIssue: { key: originRef(issue), title: issue.title, context: context ?? null } }
+        ? {
+            attachedIssue: {
+              key: originRef(issue),
+              title: issue.title,
+              context: context ?? null,
+              ...(issueRepo ? { repo: { id: issueRepo.id, name: issueRepo.name } } : {}),
+            },
+          }
         : {}),
       memories: memories.relevant(home.id, text),
       text,
@@ -505,14 +514,25 @@ export function createChatService({
       scopeRepos.slice(1).map((r) => r.id),
     );
     const scopeIds = new Set(scopeRepos.map((r) => r.id));
-    /** Only `create-task`, in a scope repo (home otherwise), reading only other scope repos. */
-    const actions = (proposed: readonly ChatActionProposal[]): ChatActionProposal[] =>
+    /**
+     * Only `create-task`, in a scope repo (home otherwise), reading only other
+     * scope repos. One marked `fromAttachedIssue` in the issue's own repo
+     * carries a frozen copy of the attached issue; the flag itself is dropped.
+     */
+    const actions = (
+      proposed: readonly ChatActionProposal[],
+    ): (ChatActionProposal & { issue?: ExplorationIssue })[] =>
       proposed.flatMap((a) => {
         if (a.kind !== "create-task") return [];
         const repoId = a.repoId !== undefined && scopeIds.has(a.repoId) ? a.repoId : home.id;
         const referenceRepoIds = [
           ...new Set((a.referenceRepoIds ?? []).filter((id) => scopeIds.has(id) && id !== repoId)),
         ];
+        const target = scopeRepos.find((r) => r.id === repoId);
+        const frozen =
+          a.fromAttachedIssue === true && issue && target && explorationIssueInRepo(issue, target)
+            ? structuredClone(issue)
+            : undefined;
         return [
           {
             kind: a.kind,
@@ -520,6 +540,7 @@ export function createChatService({
             description: a.description,
             repoId,
             ...(referenceRepoIds.length > 0 ? { referenceRepoIds } : {}),
+            ...(frozen ? { issue: frozen } : {}),
           },
         ];
       });

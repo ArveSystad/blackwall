@@ -1,7 +1,7 @@
 import type {
   AssignedIssue,
   BacklogItem,
-  RepoJiraIssue,
+  ExplorationIssue,
   Task,
   TaskOrigin,
 } from "@blackwall/shared";
@@ -90,9 +90,10 @@ export function issueWork(
 }
 
 /** The `jira-issue` task origin for a listed Jira issue. */
-export function jiraIssueOrigin(
-  issue: Pick<RepoJiraIssue, "key" | "connectionId">,
-): Extract<TaskOrigin, { kind: "jira-issue" }> {
+export function jiraIssueOrigin(issue: {
+  key: string;
+  connectionId: string | null;
+}): Extract<TaskOrigin, { kind: "jira-issue" }> {
   return { kind: "jira-issue", key: issue.key, connectionId: issue.connectionId };
 }
 
@@ -113,7 +114,7 @@ export function sameJiraIssue(
  * rules of {@link githubWork}.
  */
 export function jiraIssueWork(
-  issue: Pick<RepoJiraIssue, "key" | "connectionId">,
+  issue: { key: string; connectionId: string | null },
   tasks: readonly Pick<Task, "id" | "origin" | "archivedAt">[],
   backlogItems: readonly Pick<BacklogItem, "repoId" | "origin" | "status" | "taskId">[],
 ): IssueWork {
@@ -127,4 +128,22 @@ export function jiraIssueWork(
       return { kind: "task", taskId: backlogItem.taskId };
   }
   return null;
+}
+
+/**
+ * The task or backlog item already working on an exploration's attached issue,
+ * with the rules of {@link githubWork}.
+ */
+export function explorationIssueWork(
+  issue: ExplorationIssue,
+  tasks: readonly Pick<Task, "id" | "origin" | "archivedAt">[],
+  backlogItems: readonly Pick<BacklogItem, "repoId" | "origin" | "status" | "taskId">[],
+): IssueWork {
+  if (issue.kind === "jira-issue") return jiraIssueWork(issue, tasks, backlogItems);
+  const host = hostOf(issue.url);
+  return issueWork(
+    { host, owner: issue.owner, repo: issue.repo, number: issue.number },
+    tasks,
+    backlogItems,
+  );
 }

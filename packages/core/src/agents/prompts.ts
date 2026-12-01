@@ -556,7 +556,7 @@ export function exploreSystemPrompt(referenceRepos: readonly ReferenceRepoPrompt
     "The block may also hold an `Issues` section with open GitHub and Jira issues per repo (possibly not all of them), and an `Attached issue` with one issue's full details: the attached issue is what the user wants to focus on.",
     "Reply with one JSON object: `reply` is your markdown answer, `actions` lists actions you propose. Nothing happens until the user applies one.",
     "",
-    `- \`create-task\` \`{ title, description, repoId?, referenceRepoIds? }\`: when the exploration turns into work, add a task to the backlog of \`repoId\`, a repo from \`Scope\` (home when left out). \`referenceRepoIds\` lists other scope repos the task needs to read. A title of at most ${MAX_TITLE_CHARS} characters; a description an engineer could plan from.`,
+    `- \`create-task\` \`{ title, description, repoId?, referenceRepoIds?, fromAttachedIssue? }\`: when the exploration turns into work, add a task to the backlog of \`repoId\`, a repo from \`Scope\` (home when left out). \`referenceRepoIds\` lists other scope repos the task needs to read. Set \`fromAttachedIssue\` to true only when the task is the attached issue's own work, with \`repoId\` set to the scope repo the attached issue belongs to; the task is then linked to that issue. Leave it out for anything else. A title of at most ${MAX_TITLE_CHARS} characters; a description an engineer could plan from.`,
     "",
     "Propose no other action kind. Use only repo ids from the `Scope` section. Propose a task only when the user asks for one or the conversation clearly arrived at work to do;",
     "otherwise reply with an empty `actions` list.",
@@ -585,11 +585,15 @@ export interface ExploreStateRepo {
   issues?: readonly ExploreStateIssue[];
 }
 
-/** The issue pinned to an exploration; `context` is its Inform markdown, null when unreadable. */
+/**
+ * The issue pinned to an exploration; `context` is its Inform markdown, null
+ * when unreadable; `repo` is the scope repo it belongs to, absent when none.
+ */
 export interface ExploreAttachedIssue {
   key: string;
   title: string;
   context: string | null;
+  repo?: { id: string; name: string };
 }
 
 /** Most issues listed per repo in an exploration's state block. */
@@ -642,10 +646,15 @@ function issuesSection(repos: readonly ExploreStateRepo[]): string[] {
 }
 
 function attachedIssueSection(issue: ExploreAttachedIssue): string[] {
+  const belongs = issue.repo
+    ? `Belongs to \`${issue.repo.name}\` (\`${issue.repo.id}\`)`
+    : "Belongs to no repo in scope";
   const context = issue.context?.trim();
   if (!context) {
     return [
       "### Attached issue",
+      "",
+      belongs,
       "",
       `${issue.key} · ${issue.title} (details could not be read)`,
       "",
@@ -655,7 +664,7 @@ function attachedIssueSection(issue: ExploreAttachedIssue): string[] {
     context.length > EXPLORE_ATTACHED_ISSUE_CHARS
       ? `${context.slice(0, EXPLORE_ATTACHED_ISSUE_CHARS - 1)}…`
       : context;
-  return ["### Attached issue", "", body, ""];
+  return ["### Attached issue", "", belongs, "", body, ""];
 }
 
 /**

@@ -4,11 +4,14 @@ import {
   type ChatAction,
   type ChatActionProposal,
   type ChatMessage,
+  type ExplorationIssue,
   type Repo,
   type Task,
+  type TaskOrigin,
 } from "@blackwall/shared";
 import { useRouterState } from "@tanstack/react-router";
 import { useSyncExternalStore } from "react";
+import { issueOrigin, jiraIssueOrigin } from "./assigned-issues";
 import { messageRoute } from "./components/task/actions";
 import { isDiscoverSearch } from "./discover";
 import { isModKey, isPlainKey, isTypingTarget, useWindowKeydown } from "./keyboard";
@@ -551,4 +554,14 @@ export function canTurnIntoTask(message: ChatMessage): boolean {
   return !message.actions.some(
     (a) => a.kind === "create-task" && a.description === proposal.description,
   );
+}
+
+/**
+ * The origin a `create-task` card's backlog item gets: the frozen exploration issue as a clean
+ * `github-issue` or `jira-issue` origin (no title, no Jira url), or free text without one.
+ */
+export function createTaskOrigin(issue: ExplorationIssue | null): TaskOrigin {
+  if (!issue) return { kind: "free-text" };
+  if (issue.kind === "jira-issue") return jiraIssueOrigin(issue);
+  return issueOrigin(issue);
 }

@@ -1,6 +1,7 @@
-import type { AssignedIssue, RepoIssue, RepoJiraIssue } from "@blackwall/shared";
+import type { AssignedIssue, ExplorationIssue, RepoIssue, RepoJiraIssue } from "@blackwall/shared";
 import { describe, expect, it } from "vitest";
 import {
+  explorationIssueWork,
   issueOrigin,
   issuePillLabel,
   issueWork,
@@ -158,6 +159,51 @@ describe("jiraIssueWork", () => {
     expect(jiraIssueWork(jiraIssue, [], [waiting])).toEqual({ kind: "backlog", repoId: "r9" });
     const promoted = makeBacklogItem({ origin: jiraOrigin, status: "promoted", taskId: "t42" });
     expect(jiraIssueWork(jiraIssue, [], [promoted])).toEqual({ kind: "task", taskId: "t42" });
+  });
+});
+
+describe("explorationIssueWork", () => {
+  const github: ExplorationIssue = {
+    kind: "github-issue",
+    url: "https://acme.ghe.com/acme/shop/issues/7",
+    owner: "acme",
+    repo: "shop",
+    number: 7,
+    connectionId: "c1",
+    title: "Crash",
+  };
+  const jira: ExplorationIssue = {
+    kind: "jira-issue",
+    key: "ABC-7",
+    connectionId: "j1",
+    title: "Totals drift",
+    url: "https://acme.atlassian.net/browse/ABC-7",
+  };
+
+  it("returns null when nothing works on the issue", () => {
+    expect(explorationIssueWork(github, [makeTask()], [makeBacklogItem()])).toBeNull();
+    expect(explorationIssueWork(jira, [makeTask()], [makeBacklogItem()])).toBeNull();
+  });
+
+  it("finds a GitHub task by the url's host, owner and repo", () => {
+    const task = makeTask({
+      origin: { ...origin, url: "https://ACME.ghe.com/Acme/Shop/issues/7", owner: "Acme" },
+    });
+    expect(explorationIssueWork(github, [task], [])).toEqual({ kind: "task", taskId: task.id });
+    const elsewhere = makeTask({
+      origin: { ...origin, url: "https://github.com/acme/shop/issues/7" },
+    });
+    expect(explorationIssueWork(github, [elsewhere], [])).toBeNull();
+  });
+
+  it("ignores archived tasks", () => {
+    const task = makeTask({ origin, archivedAt: new Date("2026-10-09T10:00:00.000Z") });
+    expect(explorationIssueWork(github, [task], [])).toBeNull();
+  });
+
+  it("finds a Jira backlog item", () => {
+    const item = makeBacklogItem({ origin: jiraOrigin, status: "waiting", repoId: "r9" });
+    expect(explorationIssueWork(jira, [], [item])).toEqual({ kind: "backlog", repoId: "r9" });
   });
 });
 

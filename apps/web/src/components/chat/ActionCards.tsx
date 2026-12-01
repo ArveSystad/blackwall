@@ -9,18 +9,29 @@ import {
   updateRepoCliEnv,
   type ChatTarget,
 } from "../../api";
+import { explorationIssueWork } from "../../assigned-issues";
 import {
   actionAvailability,
   chatActionSummary,
   chatActionTask,
+  createTaskOrigin,
   type ChatActionAvailability,
   type ChatActionSummary,
 } from "../../chat";
+import { explorationIssueKey } from "../../discover";
 import { cn } from "../../lib/utils";
-import { chatKeyOf, queryKeys, reposQuery, taskGrillQuery } from "../../query";
+import {
+  backlogQuery,
+  chatKeyOf,
+  queryKeys,
+  reposQuery,
+  taskGrillQuery,
+  tasksQuery,
+} from "../../query";
 import { errorMessage } from "../../settings-forms";
 import { GATE_REASONS } from "../../task-view";
 import { CheckIcon } from "../icons";
+import { IssueWorkLink } from "../IssueRow";
 import { Markdown } from "../Markdown";
 import { StatusBadge } from "../StatusBadge";
 import { answerGate, messageRoute, resume, stop } from "../task/actions";
@@ -226,21 +237,38 @@ function CreateTaskCard({
   const targetRepoId = action.repoId ?? repoId;
   const targetRepo = repos.data?.find((r) => r.id === targetRepoId);
   const references = action.referenceRepoIds ?? [];
+  // The attached issue the server froze into the action when it was proposed.
+  const issue = action.issue ?? null;
+  const allTasks = useQuery({ ...tasksQuery, enabled: issue !== null });
+  const backlog = useQuery({ ...backlogQuery(targetRepoId), enabled: issue !== null });
+  const work =
+    issue && allTasks.data && backlog.data
+      ? explorationIssueWork(issue, allTasks.data, backlog.data)
+      : null;
+  const baseLabel = issue ? `${summary.label} from ${explorationIssueKey(issue)}` : summary.label;
   const label =
-    targetRepoId !== repoId && targetRepo
-      ? `${summary.label} in ${targetRepo.name}`
-      : summary.label;
+    targetRepoId !== repoId && targetRepo ? `${baseLabel} in ${targetRepo.name}` : baseLabel;
   const gone =
     action.repoId !== undefined && repos.data !== undefined && targetRepo === undefined
       ? ({ kind: "unavailable", reason: "This repository no longer exists" } as const)
       : undefined;
+  const issueBlocked: ChatActionAvailability | undefined =
+    issue === null || availability.kind !== "available"
+      ? undefined
+      : !allTasks.data || !backlog.data
+        ? { kind: "unavailable", reason: "Loading backlog…" }
+        : work?.kind === "task"
+          ? { kind: "unavailable", reason: "This issue already has a task" }
+          : work?.kind === "backlog"
+            ? { kind: "unavailable", reason: "This issue is already in the backlog" }
+            : undefined;
 
   async function run(): Promise<boolean> {
     setPending(true);
     setError(null);
     try {
       await createBacklogItem(targetRepoId, {
-        origin: { kind: "free-text" },
+        origin: createTaskOrigin(issue),
         title: action.title,
         freeText: action.description,
         ...(references.length > 0 ? { referenceRepoIds: references } : {}),
@@ -287,9 +315,10 @@ function CreateTaskCard({
               Reads {referenceNames.join(", ")}
             </span>
           )}
+          {work && availability.kind !== "applied" && <IssueWorkLink work={work} />}
         </div>
       }
-      availability={gone ?? availability}
+      availability={gone ?? issueBlocked ?? availability}
       apply={{ variant: "default", pending, error, run }}
       target={target}
       actionId={action.id}

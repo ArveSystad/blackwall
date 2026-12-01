@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   DEFAULT_EXPLORATION_TITLE,
   MAX_TITLE_CHARS,
+  type ChatAction,
   type ChatState,
   type ExplorationIssue,
   type Repo,
@@ -1084,6 +1085,7 @@ describe("exploration chats", () => {
             description: "D",
             repoId: otherRepoId,
             referenceRepoIds: [otherRepoId],
+            fromAttachedIssue: true,
           },
         ],
       },
@@ -1094,6 +1096,8 @@ describe("exploration chats", () => {
     expect(action).toMatchObject({ kind: "create-task", title: "T" });
     expect("repoId" in action).toBe(false);
     expect("referenceRepoIds" in action).toBe(false);
+    expect("fromAttachedIssue" in action).toBe(false);
+    expect("issue" in action).toBe(false);
   });
 
   it("names a default exploration from its first message and bumps updatedAt on every send", async () => {
@@ -1221,7 +1225,76 @@ describe("exploration chats", () => {
       expect(prompt).toContain("### Issues");
       expect(prompt).toContain("app:\n\n- `#12` Login fails · labels bug · About Login fails");
       expect(prompt).toContain("other:\n\n- `OT-1` Other");
-      expect(prompt).toContain("### Attached issue\n\n# ABC-7\n\nFull details here");
+      expect(prompt).toContain(
+        "### Attached issue\n\nBelongs to no repo in scope\n\n# ABC-7\n\nFull details here",
+      );
+    });
+
+    it("names the scope repo the attached issue belongs to", async () => {
+      r.repos.update(otherRepoId, { jiraProject: "ABC" });
+      const { row, scope } = explore([repoId, otherRepoId]);
+      r.explorations.update(row.id, { issue: attached });
+      chat.send(scope, "Hi");
+      await idleScope(scope);
+      expect(adapter.calls[0]!.options.prompt).toContain(
+        `### Attached issue\n\nBelongs to \`other\` (\`${otherRepoId}\`)`,
+      );
+    });
+
+    describe("create-task from the attached issue", () => {
+      const fromIssue = (repo?: string) => ({
+        kind: "create-task",
+        title: "Fix retries",
+        description: "D",
+        ...(repo ? { repoId: repo } : {}),
+        fromAttachedIssue: true,
+      });
+
+      async function propose(
+        action: Record<string, unknown>,
+        withIssue = true,
+      ): Promise<{ action: ChatAction; explorationId: string }> {
+        r.repos.update(otherRepoId, { jiraProject: "ABC" });
+        const { row, scope } = explore([repoId, otherRepoId]);
+        if (withIssue) r.explorations.update(row.id, { issue: attached });
+        script = () => ({ structured: { reply: "Here", actions: [action] } });
+        chat.send(scope, "Make it a task");
+        const state = await idleScope(scope);
+        return { action: state.messages.at(-1)!.actions[0]!, explorationId: row.id };
+      }
+
+      it("freezes the issue into the stored action when the repo matches", async () => {
+        const { action, explorationId } = await propose(fromIssue(otherRepoId));
+        expect(action).toMatchObject({ kind: "create-task", repoId: otherRepoId, issue: attached });
+        expect("fromAttachedIssue" in action).toBe(false);
+        expect(r.explorationMessages.list(explorationId).at(-1)!.actions[0]).toMatchObject({
+          issue: attached,
+        });
+
+        // Detaching the issue later leaves the stored copy alone.
+        r.explorations.update(explorationId, { issue: null });
+        expect(r.explorationMessages.list(explorationId).at(-1)!.actions[0]).toMatchObject({
+          issue: attached,
+        });
+      });
+
+      for (const [name, action, withIssue] of [
+        ["no issue is attached", fromIssue(otherRepoId), false],
+        ["the task falls back to a home repo the issue is not in", fromIssue(), true],
+        ["the target repo is not the issue's", fromIssue(repoId), true],
+        [
+          "the flag is not set",
+          { kind: "create-task", title: "T", description: "D", repoId: otherRepoId },
+          true,
+        ],
+      ] as const) {
+        it(`keeps a plain task when ${name}`, async () => {
+          const { action: stored } = await propose(action, withIssue);
+          expect(stored).toMatchObject({ kind: "create-task" });
+          expect("issue" in stored).toBe(false);
+          expect("fromAttachedIssue" in stored).toBe(false);
+        });
+      }
     });
 
     it("answers without issues when a port fails", async () => {

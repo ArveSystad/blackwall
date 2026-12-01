@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { remoteRepoSlug } from "./remote.js";
 
 /*
  * Domain model shared by core, server and web. Each entity has one zod schema;
@@ -2990,6 +2991,41 @@ export type MemoryBackfillStatus = z.infer<typeof memoryBackfillStatusSchema>;
 // ---------------------------------------------------------------------------
 
 /**
+ * An issue pinned to an exploration: its full details go into every turn.
+ * Shaped like the issue task origins, plus the title for the header chip.
+ */
+export const explorationIssueSchema = z.discriminatedUnion("kind", [
+  githubIssueOriginSchema.extend({ title: z.string() }),
+  jiraIssueOriginSchema.extend({ title: z.string(), url: z.url() }),
+]);
+export type ExplorationIssue = z.infer<typeof explorationIssueSchema>;
+
+/**
+ * Whether the issue belongs to the repo: for GitHub, the repo's remote has the
+ * issue's host, owner and repo (case-insensitive); for Jira, the repo's Jira
+ * project is the key's prefix.
+ */
+export function explorationIssueInRepo(
+  issue: ExplorationIssue,
+  repo: Pick<Repo, "remoteUrl" | "jiraProject">,
+): boolean {
+  if (issue.kind === "jira-issue") {
+    const project = issue.key.slice(0, issue.key.lastIndexOf("-"));
+    return !!repo.jiraProject && repo.jiraProject.toUpperCase() === project.toUpperCase();
+  }
+  const slug = remoteRepoSlug(repo.remoteUrl);
+  if (!slug) return false;
+  let host: string;
+  try {
+    host = new URL(issue.url).hostname;
+  } catch {
+    return false;
+  }
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  return same(slug.host, host) && same(slug.owner, issue.owner) && same(slug.repo, issue.repo);
+}
+
+/**
  * An action the chat agent proposes; nothing happens until the user applies
  * it. `create-task` adds a free-text backlog item; `message-task` answers a
  * task waiting at a gate; `answer-question` answers one of a task's open grill
@@ -2997,9 +3033,11 @@ export type MemoryBackfillStatus = z.infer<typeof memoryBackfillStatusSchema>;
  * with optional guidance for the steps that failed or stopped;
  * `update-repo-env` sets or unsets some of any registered repo's variables
  * for one CLI (offered only in the repo chat). In an exploration, `create-task`
- * may name the scope repo it belongs in (`repoId`) and other scope repos it
- * reads (`referenceRepoIds`); repo and task chats drop both. A plain union on `kind`, so its
- * JSON Schema is an `anyOf`, which every CLI's structured output accepts.
+ * may name the scope repo it belongs in (`repoId`), other scope repos it reads
+ * (`referenceRepoIds`) and mark itself as the attached issue's work
+ * (`fromAttachedIssue`); repo and task chats drop all three. A plain union on
+ * `kind`, so its JSON Schema is an `anyOf`, which every CLI's structured
+ * output accepts.
  */
 export const chatActionProposalSchema = z.union([
   z
@@ -3011,6 +3049,11 @@ export const chatActionProposalSchema = z.union([
       repoId: z.string().min(1).optional(),
       /** Explorations only: other scope repos the task may read. */
       referenceRepoIds: z.array(z.string().min(1)).optional(),
+      /**
+       * Explorations only: the task is the attached issue's work; the server
+       * freezes that issue into the stored action.
+       */
+      fromAttachedIssue: z.boolean().optional(),
     })
     .strict(),
   z
@@ -3061,7 +3104,15 @@ export function chatReplyJsonSchema(): Record<string, unknown> {
 /** A proposed action as stored: a server-generated id, and when the user applied it (ISO), or null. */
 export const chatActionSchema = z.intersection(
   chatActionProposalSchema,
-  z.object({ id, appliedAt: z.string().nullable() }),
+  z.object({
+    id,
+    appliedAt: z.string().nullable(),
+    /**
+     * create-task in explorations only: the attached issue this task is for,
+     * frozen when proposed; applying it uses the issue as origin.
+     */
+    issue: explorationIssueSchema.optional(),
+  }),
 );
 export type ChatAction = z.infer<typeof chatActionSchema>;
 
@@ -3127,16 +3178,6 @@ export const DEFAULT_EXPLORATION_TITLE = "New exploration";
 const explorationTitle = name.max(MAX_TITLE_CHARS);
 /** Repo ids in pick order; the first is home. */
 const explorationRepoIds = z.array(id).min(1);
-
-/**
- * An issue pinned to an exploration: its full details go into every turn.
- * Shaped like the issue task origins, plus the title for the header chip.
- */
-export const explorationIssueSchema = z.discriminatedUnion("kind", [
-  githubIssueOriginSchema.extend({ title: z.string() }),
-  jiraIssueOriginSchema.extend({ title: z.string(), url: z.url() }),
-]);
-export type ExplorationIssue = z.infer<typeof explorationIssueSchema>;
 
 /**
  * A Discover conversation about a set of repos, kept for later. `busy` is

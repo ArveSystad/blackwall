@@ -831,6 +831,67 @@ describe("mergeDatabase: repos", () => {
     expect(result.counts.explorationMessages).toEqual({ imported: 1, skipped: 0 });
   });
 
+  it("maps the connection of an exploration action's frozen issue", () => {
+    const source = open("source");
+    const conn = source.r.connections.create({
+      name: "github.com",
+      kind: "github",
+      baseUrl: "https://api.github.com",
+    });
+    const a = source.r.repos.create({ path: "/code/app", name: "app" });
+    const exploration = source.r.explorations.insert({ title: "Issue", repoIds: [a.id] });
+    const issue = {
+      kind: "github-issue" as const,
+      url: "https://github.com/acme/app/issues/7",
+      owner: "acme",
+      repo: "app",
+      number: 7,
+      connectionId: conn.id,
+      title: "Crash on start",
+    };
+    const actionId = randomUUID();
+    const message = source.r.explorationMessages.insert({
+      explorationId: exploration.id,
+      role: "assistant",
+      text: "Fix it",
+      actions: [
+        {
+          kind: "create-task",
+          title: "Fix crash",
+          description: "Guard null",
+          repoId: a.id,
+          issue,
+          id: actionId,
+          appliedAt: null,
+        },
+      ],
+    });
+    const target = open("target");
+    const localConn = target.r.connections.create({
+      name: "github.com",
+      kind: "github",
+      baseUrl: "https://api.github.com",
+    });
+
+    mergeInto(target, source);
+    expect(target.r.explorationMessages.list(exploration.id)).toEqual([
+      expect.objectContaining({
+        id: message.id,
+        actions: [
+          {
+            kind: "create-task",
+            title: "Fix crash",
+            description: "Guard null",
+            repoId: a.id,
+            issue: { ...issue, connectionId: localConn.id },
+            id: actionId,
+            appliedAt: null,
+          },
+        ],
+      }),
+    ]);
+  });
+
   it("maps the repo ids in repo chat actions onto local repos", () => {
     const source = open("source");
     const a = source.r.repos.create({

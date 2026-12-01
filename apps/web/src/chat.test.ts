@@ -1,4 +1,9 @@
-import { MAX_TITLE_CHARS, type ChatAction, type ChatMessage } from "@blackwall/shared";
+import {
+  MAX_TITLE_CHARS,
+  type ChatAction,
+  type ChatMessage,
+  type ExplorationIssue,
+} from "@blackwall/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CHAT_DEFAULT_WIDTH,
@@ -14,6 +19,7 @@ import {
   clearNeedsConfirm,
   composerRoute,
   composerShortcut,
+  createTaskOrigin,
   freshIds,
   isClearCommand,
   needsCardId,
@@ -613,5 +619,46 @@ describe("turnIntoTaskProposal", () => {
     expect(canTurnIntoTask(reply("Do it", [same]))).toBe(false);
     const other = action({ kind: "create-task", title: "Other", description: "Other" });
     expect(canTurnIntoTask(reply("Do it", [other]))).toBe(true);
+  });
+});
+
+describe("createTaskOrigin", () => {
+  it("is free text without an issue", () => {
+    expect(createTaskOrigin(null)).toEqual({ kind: "free-text" });
+  });
+
+  it("is the GitHub issue's origin without its title", () => {
+    const issue: ExplorationIssue = {
+      kind: "github-issue",
+      url: "https://github.com/acme/app/issues/7",
+      owner: "acme",
+      repo: "app",
+      number: 7,
+      connectionId: "c1",
+      title: "Crash",
+    };
+    expect(createTaskOrigin(issue)).toEqual({
+      kind: "github-issue",
+      url: "https://github.com/acme/app/issues/7",
+      owner: "acme",
+      repo: "app",
+      number: 7,
+      connectionId: "c1",
+    });
+  });
+
+  it("is the Jira issue's origin without its title or url", () => {
+    const issue: ExplorationIssue = {
+      kind: "jira-issue",
+      key: "ABC-7",
+      connectionId: null,
+      title: "Retry queue",
+      url: "https://acme.atlassian.net/browse/ABC-7",
+    };
+    expect(createTaskOrigin(issue)).toEqual({
+      kind: "jira-issue",
+      key: "ABC-7",
+      connectionId: null,
+    });
   });
 });

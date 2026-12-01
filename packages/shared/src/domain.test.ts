@@ -4,6 +4,8 @@ import {
   repoBacklogRunnerUpdateSchema,
   stepSchema,
   chatActionProposalSchema,
+  chatActionSchema,
+  explorationIssueInRepo,
   chatReplyJsonSchema,
   chatReplySchema,
   chatSendInputSchema,
@@ -1948,6 +1950,62 @@ describe("chat schemas", () => {
     const noId = structuredClone(state);
     delete (noId.messages[0]!.actions[0] as { id?: string }).id;
     expect(chatStateSchema.safeParse(noId).success).toBe(false);
+  });
+
+  const githubIssue = {
+    kind: "github-issue",
+    url: "https://github.com/acme/app/issues/7",
+    owner: "acme",
+    repo: "app",
+    number: 7,
+    connectionId: "c1",
+    title: "Crash",
+  } as const;
+  const jiraIssue = {
+    kind: "jira-issue",
+    key: "SHOP-12",
+    connectionId: "c2",
+    title: "Checkout",
+    url: "https://acme.atlassian.net/browse/SHOP-12",
+  } as const;
+
+  it("lets the agent mark a create-task as the attached issue's work, but not send the issue", () => {
+    const base = { kind: "create-task", title: "Do it", description: "Why" };
+    expect(chatActionProposalSchema.parse({ ...base, fromAttachedIssue: true })).toEqual({
+      ...base,
+      fromAttachedIssue: true,
+    });
+    expect(chatActionProposalSchema.safeParse({ ...base, issue: githubIssue }).success).toBe(false);
+  });
+
+  it("stores a create-task with its frozen issue", () => {
+    const base = { kind: "create-task", title: "Do it", description: "Why", id: "a1" };
+    for (const issue of [githubIssue, jiraIssue]) {
+      const action = { ...base, appliedAt: null, issue };
+      expect(chatActionSchema.parse(action)).toEqual(action);
+    }
+    // A key neither side knows does not survive.
+    expect(chatActionSchema.parse({ ...base, appliedAt: null, bogus: 1 })).not.toHaveProperty(
+      "bogus",
+    );
+    expect(
+      chatActionSchema.safeParse({ ...base, appliedAt: null, issue: { kind: "x" } }).success,
+    ).toBe(false);
+  });
+
+  it("tells whether an attached issue belongs to a repo", () => {
+    const repo = (remoteUrl: string | null, jiraProject: string | null = null) => ({
+      remoteUrl,
+      jiraProject,
+    });
+    expect(explorationIssueInRepo(githubIssue, repo("https://github.com/Acme/App.git"))).toBe(true);
+    expect(explorationIssueInRepo(githubIssue, repo("git@github.com:acme/app.git"))).toBe(true);
+    expect(explorationIssueInRepo(githubIssue, repo("https://github.com/acme/other"))).toBe(false);
+    expect(explorationIssueInRepo(githubIssue, repo("https://ghe.acme.com/acme/app"))).toBe(false);
+    expect(explorationIssueInRepo(githubIssue, repo(null))).toBe(false);
+    expect(explorationIssueInRepo(jiraIssue, repo(null, "SHOP"))).toBe(true);
+    expect(explorationIssueInRepo(jiraIssue, repo(null, "OPS"))).toBe(false);
+    expect(explorationIssueInRepo(jiraIssue, repo("https://github.com/acme/app"))).toBe(false);
   });
 });
 

@@ -511,7 +511,8 @@ export function mapAgentClis(clis: AgentClis, agentMap: IdMap): AgentClis {
   return Object.fromEntries(Object.entries(clis).map(([id, cli]) => [agentMap.get(id) ?? id, cli]));
 }
 
-export function mapOrigin(origin: TaskOrigin, connMap: IdMap): TaskOrigin {
+/** The origin (or an origin-shaped value, such as an exploration issue) with its connection mapped. */
+export function mapOrigin<O extends TaskOrigin>(origin: O, connMap: IdMap): O {
   if (!("connectionId" in origin) || origin.connectionId === null) return origin;
   return { ...origin, connectionId: connMap.get(origin.connectionId) ?? origin.connectionId };
 }
@@ -530,9 +531,14 @@ export function mapFollowUps(followUps: FollowUp[], repoMap: IdMap): FollowUp[] 
 /**
  * Chat actions with their repos mapped to this machine: an unmapped `repoId`
  * is kept (the UI says the repo is gone), and `referenceRepoIds` drops repos
- * that were not imported, leaving the key out when none remain.
+ * that were not imported, leaving the key out when none remain. A frozen
+ * `issue` keeps everything but has its connection mapped.
  */
-export function mapChatActions(actions: ChatAction[], repoMap: IdMap): ChatAction[] {
+export function mapChatActions(
+  actions: ChatAction[],
+  repoMap: IdMap,
+  connMap: IdMap,
+): ChatAction[] {
   return actions.map((a) => {
     if (a.kind === "update-repo-env") return { ...a, repoId: repoMap.get(a.repoId) ?? a.repoId };
     if (a.kind !== "create-task") return a;
@@ -542,6 +548,7 @@ export function mapChatActions(actions: ChatAction[], repoMap: IdMap): ChatActio
       ...rest,
       ...(a.repoId === undefined ? {} : { repoId: repoMap.get(a.repoId) ?? a.repoId }),
       ...(refs.length > 0 ? { referenceRepoIds: refs } : {}),
+      ...(a.issue === undefined ? {} : { issue: mapOrigin(a.issue, connMap) }),
     };
   });
 }
@@ -760,7 +767,7 @@ function mergeAttached(sqlite: Sqlite, decisions: DataImportDecisions): MergeRes
     insertChat({
       ...row,
       repo_id: repoId,
-      actions: JSON.stringify(mapChatActions(parse(row.actions), repoMap)),
+      actions: JSON.stringify(mapChatActions(parse(row.actions), repoMap, connMap)),
     });
   }
 
@@ -787,7 +794,7 @@ function mergeAttached(sqlite: Sqlite, decisions: DataImportDecisions): MergeRes
     }
     insertExplorationMessage({
       ...row,
-      actions: JSON.stringify(mapChatActions(parse(row.actions), repoMap)),
+      actions: JSON.stringify(mapChatActions(parse(row.actions), repoMap, connMap)),
     });
   }
 
