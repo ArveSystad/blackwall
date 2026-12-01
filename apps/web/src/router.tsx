@@ -8,7 +8,7 @@ import {
   redirect,
   useRouterState,
 } from "@tanstack/react-router";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { ArchiveLaunchesProvider } from "./components/ArchiveLaunchesProvider";
 import { ChatPanel } from "./components/ChatPanel";
 import { GridLayout, GridWindow } from "./components/GridLayout";
@@ -30,9 +30,11 @@ import { useChatHotkey } from "./chat";
 import { isDiscoverSearch, validateDiscoverSearch } from "./discover";
 import { Discover } from "./discover-chunk";
 import { cn } from "./lib/utils";
+import { clearModeFocus, peekModeFocus } from "./mode-focus";
 import { ModeLayerContext } from "./mode-layer";
 import { useSearchHotkey } from "./search-palette";
 import { useSystemThemeSync, useThemeHotkey } from "./theme";
+import { TopBarSlotContext } from "./topbar-slot";
 import { recordWindowOrigin } from "./window-origin";
 
 // Heavier routes load as their own chunks. The wrapped ones get a `loader` that preloads the
@@ -66,10 +68,30 @@ const rootRoute = createRootRoute({
     // Discover mounts the first time it opens and stays mounted after that.
     const [discoverMounted, setDiscoverMounted] = useState(discover);
     if (discover && !discoverMounted) setDiscoverMounted(true);
+    // The TopBar's slot Discover portals its scope into; state, so Discover re-renders once it exists.
+    const [scopeSlot, setScopeSlot] = useState<HTMLElement | null>(null);
+    const workLayer = useRef<HTMLDivElement>(null);
+
+    // A mode switch link asks for focus in the mode it opens (ModeSwitch.tsx). The switch there
+    // takes the request in its own effect, which React runs before this parent one in the same
+    // commit; what is left is handled here.
+    useEffect(() => {
+      const pending = peekModeFocus();
+      if (pending === null) return;
+      if (pending === "work" && !discover) {
+        // Work opened on Settings or Stats, which have no switch: focus the start of the page.
+        clearModeFocus();
+        workLayer.current?.focus({ preventScroll: true });
+      } else if (pending === "work" ? discover : !discover) {
+        // The mode changed again before its switch took the request.
+        clearModeFocus();
+      }
+      // "discover" while in Discover: left for the lazily mounting Discover switch.
+    }, [discover]);
     return (
       <div className="flex h-full min-h-0 flex-col bg-background">
         <div className="bw-titlebar" aria-hidden />
-        <TopBar />
+        <TopBar scopeSlotRef={setScopeSlot} />
         {/* The chat stays open beside every Work page: the shell, Settings and Stats. */}
         <div className="flex min-h-0 flex-1">
           {/*
@@ -78,7 +100,13 @@ const rootRoute = createRootRoute({
             the TopBar and beside the chat.
           */}
           <div className="relative min-h-0 min-w-0 flex-1 [view-transition-name:bw-route]">
-            <div className={cn("absolute inset-0", discover && HIDDEN_LAYER)} inert={discover}>
+            <div
+              ref={workLayer}
+              tabIndex={-1}
+              aria-label="Work"
+              className={cn("absolute inset-0 outline-none", discover && HIDDEN_LAYER)}
+              inert={discover}
+            >
               <ModeLayerContext value={!discover}>
                 <Outlet />
                 <SettingsShutter />
@@ -90,9 +118,11 @@ const rootRoute = createRootRoute({
                 inert={!discover}
               >
                 <ModeLayerContext value={discover}>
-                  <Suspense fallback={null}>
-                    <Discover active={discover} />
-                  </Suspense>
+                  <TopBarSlotContext value={scopeSlot}>
+                    <Suspense fallback={null}>
+                      <Discover active={discover} />
+                    </Suspense>
+                  </TopBarSlotContext>
                 </ModeLayerContext>
               </div>
             )}

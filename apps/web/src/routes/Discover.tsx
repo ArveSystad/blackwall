@@ -9,6 +9,7 @@ import {
 import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { ApiError, deleteExploration, markExplorationRead, updateExploration } from "../api";
 import { ChatComposer } from "../components/chat/ChatComposer";
 import { ChatBusyLine, ChatLog, ClearChatDialog } from "../components/chat/ChatLog";
@@ -16,6 +17,7 @@ import { useChatConversation } from "../components/chat/use-chat-conversation";
 import { AttachIssueDialog } from "../components/AttachIssueDialog";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
+import { SidebarColumn } from "../components/ModeSwitch";
 import { CloseIcon, IssueIcon, PlusIcon, StarIcon, TrashIcon } from "../components/icons";
 import { Button } from "../components/ui/button";
 import { ErrorText } from "../components/ui/field";
@@ -40,6 +42,7 @@ import { cn } from "../lib/utils";
 import { explorationsQuery, queryKeys, reposQuery } from "../query";
 import { useSelectedRepoId } from "../selected-repo";
 import { errorMessage } from "../settings-forms";
+import { useTopBarSlot } from "../topbar-slot";
 
 const DISCOVER_INPUT_ID = "discover-input";
 const NO_LIVE_REPO_REASON = "Add a repo to keep exploring.";
@@ -96,6 +99,7 @@ export function Discover({ active }: { active: boolean }) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {shown === undefined ? (
           <StartState
+            active={active}
             scope={startScope}
             onScopeChange={setStartScope}
             onCreated={() => setStartScope(null)}
@@ -121,88 +125,90 @@ function ExplorationList({
 }) {
   const repos = useQuery(reposQuery);
   return (
-    <nav
-      aria-label="Explorations"
-      className="flex h-full w-[352px] min-w-0 shrink-0 flex-col border-r border-border bg-sidebar"
-    >
-      <div className="flex items-center gap-2 border-b border-border py-3 pr-3 pl-3.5">
-        <h2 className="m-0 min-w-0 flex-1 text-label text-muted-foreground uppercase">
-          Explorations
-        </h2>
-        <Button variant="primary" onClick={onNew}>
-          <PlusIcon />
-          New exploration
-          <Kbd onFill aria-hidden="true">
-            N
-          </Kbd>
-        </Button>
-      </div>
-      {explorations.isPending ? (
-        <EmptyState key="loading" role="status" title="Pulling explorations…" />
-      ) : explorations.isError ? (
-        <EmptyState
-          key="error"
-          role="alert"
-          title="Could not load explorations"
-          onRetry={() => void explorations.refetch()}
-        >
-          {explorations.error.message}
-        </EmptyState>
-      ) : explorations.data.length === 0 ? (
-        <EmptyState key="empty" title="Nothing explored yet. Start with a question." />
-      ) : (
-        <ul className="m-0 min-h-0 flex-1 list-none overflow-auto p-1.5">
-          {explorations.data.map((exploration) => {
-            const open = exploration.id === openId;
-            const dot = explorationDot(exploration, open && active);
-            const names = liveScopeRepos(exploration.repoIds, repos.data).map((r) => r.name);
-            return (
-              <li key={exploration.id}>
-                <Link
-                  to="."
-                  search={(prev: object) => discoverSearch(prev, exploration.id)}
-                  aria-current={open ? "page" : undefined}
-                  className="bw-chamfer flex min-w-0 flex-col gap-0.5 px-2.5 py-2 text-body text-foreground no-underline [--bw-chamfer-line:transparent] hover:bg-muted hover:no-underline aria-[current=page]:bg-muted aria-[current=page]:text-foreground-strong aria-[current=page]:[--bw-chamfer-line:var(--border-strong)]"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate font-medium">{exploration.title}</span>
-                    {dot === "working" && (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          className="size-1.5 flex-none rounded-full bg-running animate-pulse-running"
-                        />
-                        <span className="sr-only">, answering</span>
-                      </>
-                    )}
-                    {dot === "unread" && (
-                      <>
-                        <span
-                          aria-hidden="true"
-                          className="size-1.5 flex-none rounded-full bg-needs animate-blink-needs"
-                        />
-                        <span className="sr-only">, new reply</span>
-                      </>
-                    )}
-                  </span>
-                  {names.length > 0 && (
-                    <span className="mono truncate text-[11.5px] text-muted-foreground">
-                      {names.join(" · ")}
+    <SidebarColumn>
+      <nav aria-label="Explorations" className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center gap-2 border-b border-border py-3 pr-3 pl-3.5">
+          <h2 className="m-0 min-w-0 flex-1 text-label text-muted-foreground uppercase">
+            Explorations
+          </h2>
+          <Button variant="primary" onClick={onNew}>
+            <PlusIcon />
+            New exploration
+            <Kbd onFill aria-hidden="true">
+              N
+            </Kbd>
+          </Button>
+        </div>
+        {explorations.isPending ? (
+          <EmptyState key="loading" role="status" title="Pulling explorations…" />
+        ) : explorations.isError ? (
+          <EmptyState
+            key="error"
+            role="alert"
+            title="Could not load explorations"
+            onRetry={() => void explorations.refetch()}
+          >
+            {explorations.error.message}
+          </EmptyState>
+        ) : explorations.data.length === 0 ? (
+          <EmptyState key="empty" title="Nothing explored yet. Start with a question." />
+        ) : (
+          <ul className="m-0 min-h-0 flex-1 list-none overflow-auto p-1.5">
+            {explorations.data.map((exploration) => {
+              const open = exploration.id === openId;
+              const dot = explorationDot(exploration, open && active);
+              const names = liveScopeRepos(exploration.repoIds, repos.data).map((r) => r.name);
+              return (
+                <li key={exploration.id}>
+                  <Link
+                    to="."
+                    search={(prev: object) => discoverSearch(prev, exploration.id)}
+                    aria-current={open ? "page" : undefined}
+                    className="bw-chamfer flex min-w-0 flex-col gap-0.5 px-2.5 py-2 text-body text-foreground no-underline [--bw-chamfer-line:transparent] hover:bg-muted hover:no-underline aria-[current=page]:bg-muted aria-[current=page]:text-foreground-strong aria-[current=page]:[--bw-chamfer-line:var(--border-strong)]"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate font-medium">
+                        {exploration.title}
+                      </span>
+                      {dot === "working" && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="size-1.5 flex-none rounded-full bg-running animate-pulse-running"
+                          />
+                          <span className="sr-only">, answering</span>
+                        </>
+                      )}
+                      {dot === "unread" && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="size-1.5 flex-none rounded-full bg-needs animate-blink-needs"
+                          />
+                          <span className="sr-only">, new reply</span>
+                        </>
+                      )}
                     </span>
-                  )}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </nav>
+                    {names.length > 0 && (
+                      <span className="mono truncate text-[11.5px] text-muted-foreground">
+                        {names.join(" · ")}
+                      </span>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </nav>
+    </SidebarColumn>
   );
 }
 
 /**
- * The repos an exploration covers, as chips (home first), and the Edit scope menu. The last repo
- * cannot be unticked; unticking home makes the next picked repo home.
+ * The repos an exploration covers, as chips (home first), and the Edit scope menu, on one row in
+ * the TopBar: the chips clip (all named in their title), never the label or the menu. The last
+ * repo cannot be unticked; unticking home makes the next picked repo home.
  */
 function ExplorationScope({
   value,
@@ -214,26 +220,29 @@ function ExplorationScope({
   repos: readonly RepoView[] | undefined;
 }) {
   const usable = (repos ?? []).filter((r) => r.exists);
+  const names = value.map((id) => repos?.find((r) => r.id === id)?.name ?? "Removed repo");
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <span className="label text-muted-foreground">Scope</span>
-      {value.map((id, i) => {
-        const repo = repos?.find((r) => r.id === id);
-        return (
-          <span
-            key={id}
-            className={cn(
-              "bw-chamfer bw-chamfer-pill mono inline-flex h-6 items-center gap-1.5 bg-muted px-2 text-[12px] text-foreground [--bw-chamfer-line:var(--border)]",
-              !repo && "text-muted-foreground line-through",
-            )}
-          >
-            {repo?.name ?? "Removed repo"}
-            {i === 0 && (
-              <span className="text-label font-semibold text-primary uppercase">home</span>
-            )}
-          </span>
-        );
-      })}
+    <div className="flex min-w-0 items-center gap-1.5">
+      <span className="label shrink-0 text-muted-foreground">Scope</span>
+      <span className="flex min-w-0 items-center gap-1.5 overflow-hidden" title={names.join(", ")}>
+        {value.map((id, i) => {
+          const repo = repos?.find((r) => r.id === id);
+          return (
+            <span
+              key={id}
+              className={cn(
+                "bw-chamfer bw-chamfer-pill mono inline-flex h-6 shrink-0 items-center gap-1.5 bg-muted px-2 text-[12px] text-foreground [--bw-chamfer-line:var(--border)]",
+                !repo && "text-muted-foreground line-through",
+              )}
+            >
+              {repo?.name ?? "Removed repo"}
+              {i === 0 && (
+                <span className="text-label font-semibold text-primary uppercase">home</span>
+              )}
+            </span>
+          );
+        })}
+      </span>
       <MultiSelectMenu
         options={usable}
         value={value}
@@ -253,10 +262,19 @@ function ExplorationScope({
         lockedReason={(r) => lockedScopeReason(value, r.id)}
         triggerText="Edit scope"
         filterPlaceholder="Filter repos"
-        className="h-6 w-auto text-meta"
+        className="h-6 w-auto shrink-0 text-meta"
       />
     </div>
   );
+}
+
+/** {@link ExplorationScope} in the TopBar's slot, only while Discover shows. */
+function TopBarScope({
+  active,
+  ...scope
+}: { active: boolean } & Parameters<typeof ExplorationScope>[0]) {
+  const slot = useTopBarSlot();
+  return active && slot ? createPortal(<ExplorationScope {...scope} />, slot) : null;
 }
 
 /** Focuses `textarea` when a composer focus request for `target` comes, now or later. */
@@ -272,10 +290,12 @@ function useComposerFocus(target: string, textarea: RefObject<HTMLTextAreaElemen
 
 /** A new exploration: pick the scope and ask the first question, which creates it. */
 function StartState({
+  active,
   scope,
   onScopeChange,
   onCreated,
 }: {
+  active: boolean;
   scope: string[] | null;
   onScopeChange: (scope: string[]) => void;
   onCreated: () => void;
@@ -302,7 +322,7 @@ function StartState({
         <h2 className="m-0 text-[15px] font-semibold text-foreground-strong">
           {DEFAULT_EXPLORATION_TITLE}
         </h2>
-        <ExplorationScope value={value} onChange={onScopeChange} repos={repos.data} />
+        <TopBarScope active={active} value={value} onChange={onScopeChange} repos={repos.data} />
       </header>
       <div className={conversationColumn}>
         <EmptyState title="What do you want to explore?">
@@ -322,7 +342,7 @@ function StartState({
   );
 }
 
-/** One exploration: its title, scope, Clear and Delete, then the conversation. */
+/** One exploration: its title, Clear and Delete, then the conversation; its scope goes in the TopBar. */
 function ExplorationView({ id, active }: { id: string; active: boolean }) {
   const explorations = useQuery(explorationsQuery);
   const exploration = explorations.data?.find((e) => e.id === id);
@@ -457,7 +477,8 @@ function ExplorationConversation({
             Delete
           </Button>
         </div>
-        <ExplorationScope
+        <TopBarScope
+          active={active}
           value={exploration.repoIds}
           onChange={(repoIds) => void patch({ repoIds }, "Could not change the scope")}
           repos={repos.data}

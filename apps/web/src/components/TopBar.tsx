@@ -13,7 +13,7 @@ import {
 import { isSettingsPath } from "../settings-shutter";
 import { isDiscoverSearch } from "../discover";
 import { ChatToggle } from "./ChatToggle";
-import { ModeSwitch } from "./ModeSwitch";
+import { ModeAnnouncer } from "./ModeSwitch";
 import { BacklogIcon, CodeIcon, GearIcon, SearchIcon, StatsIcon } from "./icons";
 import { PendingPushDot } from "./PendingPushDot";
 import { PushToTalk } from "./PushToTalk";
@@ -38,12 +38,12 @@ const ACTIVE_ICON =
   "shrink-0 data-[status=active]:bg-muted data-[status=active]:text-foreground-strong data-[status=active]:[--bw-chamfer-line:var(--border-strong)]";
 
 /**
- * Global top bar: wordmark with the Work | Discover switch beneath it, the repo to work in with
- * its backlog status, and app-wide buttons.
+ * Global top bar, one row: the wordmark, then the repo to work in with its backlog status in Work,
+ * or the open exploration's scope in Discover (portalled into `scopeSlotRef`), and app-wide buttons.
  * Each repo in the picker shows how many items wait in its backlog; the status line tells how many
  * of the selected repo's tasks run and whether auto-start is on.
  */
-export function TopBar() {
+export function TopBar({ scopeSlotRef }: { scopeSlotRef: (el: HTMLElement | null) => void }) {
   const navigate = useNavigate();
   const repos = useQuery(reposQuery);
   const usable = (repos.data ?? []).filter((r) => r.exists);
@@ -74,10 +74,9 @@ export function TopBar() {
       aria-label="Top bar"
       className="flex flex-none items-stretch border-b border-border bg-sidebar text-body"
     >
-      {/* As wide as the inbox column, so the wordmark and mode switch sit over the inbox. */}
-      <div className="flex w-[352px] shrink-0 flex-col justify-center gap-2.5 py-2.5 pr-3.5 pl-3.5">
+      {/* As wide as the inbox column, so the wordmark sits over the inbox. */}
+      <div className="flex w-[352px] shrink-0 items-center px-3.5 py-2">
         <WordmarkLink />
-        <ModeSwitch />
       </div>
       {/* Discover has its own scope per exploration; the Work repo picker steps aside. */}
       <div
@@ -141,7 +140,14 @@ export function TopBar() {
           <span className="min-w-0 flex-1 truncate text-foreground">Pick a repo to work in</span>
         )}
       </div>
-      {discover && <div className="flex-1" />}
+      {/* Discover's scope (Edit scope included) portals in here. */}
+      <div
+        ref={scopeSlotRef}
+        hidden={!discover}
+        role={discover ? "region" : undefined}
+        aria-label={discover ? "Exploration scope" : undefined}
+        className="flex min-w-0 flex-1 items-center self-center pl-5"
+      />
       <div className="flex min-w-0 items-center gap-2 self-center pr-3 pl-3">
         {/* At the widest the quota chip clips, never the buttons. */}
         <div className="flex min-w-0 items-center gap-2 overflow-hidden">
@@ -179,6 +185,7 @@ export function TopBar() {
           </Link>
         </Button>
       </div>
+      <ModeAnnouncer />
     </header>
   );
 }

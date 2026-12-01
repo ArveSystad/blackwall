@@ -219,7 +219,7 @@ real:
 
 ## 3. Screen by screen
 
-The shell is a 44px top bar over a 352px inbox column on the left and the main pane on the right,
+The shell is a single-row 44px top bar over a 352px inbox column on the left and the main pane on the right,
 with the chat panel optionally on the far right. Home, a task and the Backlog share one grid
 backdrop that stays put between them; a task or the Backlog floats over it as a chamfered window,
 16px in from every edge, so the grid shows around it. The window flickers in over 360ms when it
@@ -228,13 +228,24 @@ caret in every text field is cyan.
 
 ### Top bar
 
-- **What you see** (left to right): the wordmark in a 352px column; the **mode switch**,
-  "Work | Discover"; the `Repo` label and a repo select ("No repo", or each repo with "N
+- **What you see** (left to right): the wordmark in a 352px column; the `Repo` label and a repo select ("No repo", or each repo with "N
   waiting"); "View backlog"; a status line such as "2 tasks running · auto-start enabled"; the repo
   path in mono, or "Pick a repo to work in". On the right: a muted "Quota · 14:05" chip while a
   CLI's quota is paused, then icon buttons for Search, Chat, Theme, Stats and Settings. In
-  Discover the repo context and the Chat button step aside.
-- **Mode switch**: a segmented pair of links (`.seg` look, `nav` "Mode"; the active one is
+  Discover the Chat button steps aside and the open exploration's **scope** (a `Scope` label, the
+  chips on one row, clipped when long and all named in their tooltip, and "Edit scope") sits where
+  the repo context does.
+- **What you can do**: switch repo; open the backlog; search (Ctrl+K); toggle chat ("Open chat
+  (C)"); switch theme ("Switch to light theme (T)"); open Stats and Settings; in Discover, edit the
+  exploration's scope. Ctrl reads ⌘ on macOS.
+
+### Mode switch
+
+- **Where**: it heads the 352px left column in both modes, above the Inbox's Filter/New task row
+  in Work and above "New exploration" in Discover, at the same spot, as its own `nav` "Mode" beside
+  the list landmark. It stays still when switching: only its active link changes while the page
+  wipes. Settings and Stats show no switch.
+- **Look**: a segmented pair of links (`.seg` look, `nav` "Mode"; the active one is
   `aria-current="page"` and snaps into place). Both sides carry small dots in both modes:
   - **Work**: the pink needs-you dot (blinking like a needs-you badge) while any task needs you;
     screen readers hear "Work, 1 need you".
@@ -243,12 +254,10 @@ caret in every text field is cyan.
     1 new reply"). Answering wins over unread. The exploration open in Discover never counts as
     unread while Discover shows.
   - Under reduced motion both dots are static; the sr-only words still tell them apart.
-  - Switching wipes like any other top-level view change (none under reduced motion), focus stays
-    on the link, and a polite live region says "Discover" or "Work". Back and Forward step between
-    modes.
-- **What you can do**: switch between Work and Discover; switch repo; open the backlog; search
-  (Ctrl+K); toggle chat ("Open chat (C)"); switch theme ("Switch to light theme (T)"); open Stats
-  and Settings. Ctrl reads ⌘ on macOS.
+  - Switching wipes the page like any other top-level view change (none under reduced motion);
+    focus moves to the same link in the mode that opens (on Settings/Stats, to the start of the
+    page), and a polite live region in the top bar says "Discover" or "Work" once. Back and Forward
+    step between modes.
 
 ### Inbox and TaskCard
 
@@ -447,7 +456,7 @@ repos in conversation, with diagrams.
   navigations must go through `useLayerNavigate`. Search results, voice commands that open a task
   or the grid, and the Settings and Stats links are deliberate exits to Work.
 - **Layout**: a `main` named by an sr-only "Discover" heading, over the plain background (no grid).
-  On the left a 352px `nav` "Explorations": "New exploration" (`N`), then the explorations as
+  On the left the 352px column: the mode switch, then a `nav` "Explorations": "New exploration" (`N`), then the explorations as
   links, newest-updated first, the open one `aria-current`. Each row shows its title, the scope
   repos in mono, and the same dots as the switch (pulsing while answering, else pink for a new
   reply; the open row never shows the pink dot while Discover shows). On the right the open
@@ -455,16 +464,17 @@ repos in conversation, with diagrams.
   centred reading column (about 880px), the busy line and the composer.
 - **Header**: the title is an always-editable, borderless field ("Exploration title"): Enter or
   leaving it saves a changed title, Escape puts the saved one back, and an empty title reverts.
-  Below it the **scope**: chips with home first (tagged `home`) and "Edit scope", a multi-select of
-  repos. The last repo is locked ("An exploration needs at least one repo"); unticking home makes
-  the next picked repo home. Then "Clear", "Attach issue" and "Delete" (asks first).
+  Beside it "Clear", "Attach issue" and "Delete" (asks first); below it the Issue chip.
+- **Scope**, in the top bar: chips with home first (tagged `home`) and "Edit scope", a multi-select
+  of repos. The last repo is locked ("An exploration needs at least one repo"); unticking home
+  makes the next picked repo home.
 - **Issues**: every turn sees the open GitHub issues and the Jira issues (unassigned or yours) of
   the scope repos, silently skipping repos without a token or project. "Attach issue" opens a
   filterable dialog of those issues grouped by repo; picking one pins it, and its description and
-  comments go into every turn. The pinned issue shows under the scope as an `Issue` chip (key and
+  comments go into every turn. The pinned issue shows under the title as an `Issue` chip (key and
   title, linking to it) with a remove ×. The busy line reads "Reading issues" while they load.
-- **Start state** (no exploration open): the same header with a static "New exploration" heading
-  and the scope (it starts on Work's selected repo when usable, else empty), then "What do you
+- **Start state** (no exploration open): the same header with a static "New exploration" heading,
+  and the scope in the top bar (it starts on Work's selected repo when usable, else empty), then "What do you
   want to explore?" ("Ask about code, architecture or issues across the repos in scope. Ask for a
   diagram to see it drawn."). With no repo in scope Send is `aria-disabled`, ⌘↵ does nothing and
   "Pick at least one repo to start exploring." says why. The first send creates the exploration,

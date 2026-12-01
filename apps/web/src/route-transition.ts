@@ -1,7 +1,7 @@
 /**
  * The View Transition type for a top-level route change. Paired with the
- * `:active-view-transition-type(bw-route)` rules in styles.css and the `bw-route` / `bw-inbox`
- * `view-transition-name`s in router.tsx and Inbox.tsx.
+ * `:active-view-transition-type(bw-route)` rules in styles.css and the `bw-route` / `bw-inbox` /
+ * `bw-mode` `view-transition-name`s in router.tsx, Inbox.tsx and ModeSwitch.tsx.
  */
 export const ROUTE_TRANSITION_TYPE = "bw-route";
 

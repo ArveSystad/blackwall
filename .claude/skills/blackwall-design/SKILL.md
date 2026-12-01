@@ -208,9 +208,12 @@ Rules:
 
 ## Layout
 
-- **Top bar:** a global 44px bar (`TopBar.tsx`) over every page. Left: the wordmark, in a 352px
-  column that lines up with the inbox. Middle: the "Repo" picker, View backlog (with a magenta dot
-  while main has commits to push), View code, Run project, the repo status line and the path. Right: the quota chip, Search (`⌘K`), Chat, Theme, Stats and Settings.
+- **Top bar:** a global single-row 44px bar (`TopBar.tsx`) over every page. Left: the wordmark, in
+  a 352px column that lines up with the inbox. Middle, in Work: the "Repo" picker, View backlog
+  (with a magenta dot while main has commits to push), View code, Run project, the repo status line
+  and the path. Middle, in Discover: the open exploration's scope (chips and Edit scope on one row,
+  portalled into a TopBar slot, `topbar-slot.ts`). Right: the quota chip, Search (`⌘K`), Chat,
+  Theme, Stats and Settings. The mode change announcement (`ModeAnnouncer`) lives here, once.
 - **Shell:** inbox on the left (~352px), task view on the right. Settings replaces both panes with
   a settings nav, a list and an editor.
 - **Grid windows:** Task, Backlog, Code, Review requests, Assigned issues, My pull requests and
@@ -224,9 +227,18 @@ Rules:
 - **Stats:** a full page at `/stats`, opened from the top bar's Stats button. Its header has an
   "Inbox" back button with `Esc`. It shows tasks resolved, a tile per task type, repositories
   touched and a per-day bar chart of the last 10 days.
-- **Inbox:** grouped Needs you → Running → Recent. Each card shows: origin icon + key (mono), relative
+- **Mode switch:** the Work | Discover switch heads the 352px left column in both modes.
+  `SidebarColumn` (`ModeSwitch.tsx`) renders the Mode nav, then the column's list landmark as its
+  sibling, so the switch sits at the same spot in both. A switch moves focus to the same link in the
+  mode that opens, or to the Work layer on Settings/Stats. Its bar shares `view-transition-name:
+  bw-mode`, so it snaps instead of wiping. Settings and Stats show no switch.
+- **Inbox:** the switch heads the column, above Filter/New task; then the Task inbox landmark,
+  grouped Needs you → Running → Recent. Each card shows: origin icon + key (mono), relative
   time, 2-line title, needs-you reason (magenta), repo (mono), 6-pip stage indicator, agent tiles and
   a status badge.
+- **Discover:** the same `SidebarColumn` heads the Explorations list with the same switch. The
+  exploration header holds the title, the issue chip and Clear / Attach issue / Delete; the scope
+  sits in the top bar.
 - **Task view:** header (origin link, mode chip, title, repo, branch, agents, stage stepper with
   review round), then the needs-you banner if any, then the task channel, then tabs (Context, Plan,
   Grill, Agent output, Findings, Diff, Artifacts, Checks, Finish; `TAB_LABELS` in `task-view.ts`)

@@ -12,6 +12,7 @@ import { activeAgentsQuery, reposQuery, tasksQuery } from "../query";
 import { nestSubtasks, parentOf, subtaskProgress } from "../subtasks";
 import { agentClis } from "../task-view";
 import { EmptyState } from "./EmptyState";
+import { SidebarColumn } from "./ModeSwitch";
 import { PlusIcon, SearchIcon } from "./icons";
 import { NewTaskModal } from "./NewTaskModal";
 import { TaskCard } from "./TaskCard";
@@ -174,76 +175,75 @@ export function Inbox() {
 
   return (
     // Named so the inbox stays out of the route wipe (see route-transition.ts).
-    <aside
-      aria-label="Task inbox"
-      className="flex h-full w-[352px] min-w-0 shrink-0 flex-col border-r border-border bg-sidebar [view-transition-name:bw-inbox]"
-    >
-      <div className="border-b border-border py-3 pr-3 pl-3.5">
-        <div className="flex items-center gap-2">
-          <label className="relative block min-w-0 flex-1">
-            <span className="pointer-events-none absolute top-[7px] left-[9px] flex text-faint">
-              <SearchIcon />
-            </span>
-            <Input
-              ref={filterInput}
-              type="search"
-              placeholder="Filter tasks"
-              aria-label="Filter tasks"
-              className="h-7 pr-[30px] pl-[30px]"
-              value={filter}
-              onChange={(event) => setFilter(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  setFilter("");
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-            <Kbd className="absolute top-[5px] right-1.5">/</Kbd>
-          </label>
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            <PlusIcon />
-            New task
-            <Kbd onFill aria-hidden="true">
-              N
-            </Kbd>
-          </Button>
+    <SidebarColumn className="[view-transition-name:bw-inbox]">
+      <aside aria-label="Task inbox" className="flex min-h-0 flex-1 flex-col">
+        <div className="border-b border-border py-3 pr-3 pl-3.5">
+          <div className="flex items-center gap-2">
+            <label className="relative block min-w-0 flex-1">
+              <span className="pointer-events-none absolute top-[7px] left-[9px] flex text-faint">
+                <SearchIcon />
+              </span>
+              <Input
+                ref={filterInput}
+                type="search"
+                placeholder="Filter tasks"
+                aria-label="Filter tasks"
+                className="h-7 pr-[30px] pl-[30px]"
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    setFilter("");
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              <Kbd className="absolute top-[5px] right-1.5">/</Kbd>
+            </label>
+            <Button variant="primary" onClick={() => setCreating(true)}>
+              <PlusIcon />
+              New task
+              <Kbd onFill aria-hidden="true">
+                N
+              </Kbd>
+            </Button>
+          </div>
         </div>
-      </div>
 
-      {tasks.isPending ? (
-        <EmptyState key="loading" role="status" title="Pulling the task list…" />
-      ) : tasks.isError ? (
-        <EmptyState
-          key="error"
-          role="alert"
-          title="Could not load tasks"
-          onRetry={() => void tasks.refetch()}
-        >
-          {tasks.error.message}
-        </EmptyState>
-      ) : (
-        <TaskList tasks={tasks.data} filter={filter} />
-      )}
-
-      <div className="flex items-center gap-2.5 border-t border-border px-3.5 py-2 text-label text-muted-foreground">
-        <LiveIndicator />
-        <span className="flex-1" />
-        {done.length > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            title="Archive all done tasks"
-            onClick={() => {
-              launch.clearError();
-              launch.archiveAll(done);
-            }}
+        {tasks.isPending ? (
+          <EmptyState key="loading" role="status" title="Pulling the task list…" />
+        ) : tasks.isError ? (
+          <EmptyState
+            key="error"
+            role="alert"
+            title="Could not load tasks"
+            onRetry={() => void tasks.refetch()}
           >
-            Archive {done.length} done
-          </Button>
+            {tasks.error.message}
+          </EmptyState>
+        ) : (
+          <TaskList tasks={tasks.data} filter={filter} />
         )}
-      </div>
-      <NewTaskModal open={creating} onClose={() => setCreating(false)} />
-    </aside>
+
+        <div className="flex items-center gap-2.5 border-t border-border px-3.5 py-2 text-label text-muted-foreground">
+          <LiveIndicator />
+          <span className="flex-1" />
+          {done.length > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              title="Archive all done tasks"
+              onClick={() => {
+                launch.clearError();
+                launch.archiveAll(done);
+              }}
+            >
+              Archive {done.length} done
+            </Button>
+          )}
+        </div>
+        <NewTaskModal open={creating} onClose={() => setCreating(false)} />
+      </aside>
+    </SidebarColumn>
   );
 }
