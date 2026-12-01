@@ -51,7 +51,12 @@ describe("issueWork", () => {
   });
 
   it("accepts a repo issue with its assignees", () => {
-    const repoIssue: RepoIssue = { ...issue, assignees: ["ola"] };
+    const repoIssue: RepoIssue = {
+      ...issue,
+      assignees: ["ola"],
+      labels: [],
+      excerpt: "",
+    };
     const task = makeTask({ origin: issueOrigin(repoIssue) });
     expect(issueWork(repoIssue, [task], [])).toEqual({ kind: "task", taskId: task.id });
   });
@@ -113,6 +118,8 @@ const jiraIssue: RepoJiraIssue = {
   status: "To Do",
   author: "Kari",
   assignee: null,
+  labels: [],
+  excerpt: "",
   updatedAt: new Date("2026-10-08T10:00:00.000Z"),
   repoId: "r1",
   connectionId: "j1",

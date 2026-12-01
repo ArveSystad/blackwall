@@ -1,3 +1,4 @@
+import type { RepoIssue, RepoJiraIssue } from "@blackwall/shared";
 import { describe, expect, it } from "vitest";
 import {
   defaultStartScope,
@@ -5,6 +6,11 @@ import {
   discoverAttentionLabel,
   discoverSearch,
   explorationDot,
+  explorationIssueFromGitHub,
+  explorationIssueFromJira,
+  explorationIssueKey,
+  filterIssueChoices,
+  issueChoices,
   explorationOfSearch,
   getLastExploration,
   homeRepoOf,
@@ -156,5 +162,78 @@ describe("composer focus requests", () => {
     requestComposerFocus("e1");
     expect(heard).toEqual(["request"]);
     takeComposerFocusRequest("e1");
+  });
+});
+
+describe("attached issues", () => {
+  const github: RepoIssue = {
+    host: "github.com",
+    owner: "acme",
+    repo: "app",
+    number: 12,
+    title: "Login fails",
+    url: "https://github.com/acme/app/issues/12",
+    author: "kari",
+    updatedAt: new Date("2026-10-14T10:00:00.000Z"),
+    repoId: "r1",
+    connectionId: "c1",
+    assignees: [],
+    labels: ["bug", "auth"],
+    excerpt: "Steps",
+  };
+  const jira: RepoJiraIssue = {
+    host: "acme.atlassian.net",
+    key: "ABC-7",
+    title: "Speed up search",
+    url: "https://acme.atlassian.net/browse/ABC-7",
+    issueType: "Story",
+    status: "To Do",
+    author: null,
+    assignee: null,
+    labels: ["perf"],
+    excerpt: "",
+    updatedAt: new Date("2026-10-14T10:00:00.000Z"),
+    repoId: "r1",
+    connectionId: "j1",
+  };
+
+  it("builds the attachment from a listed issue", () => {
+    expect(explorationIssueFromGitHub(github)).toEqual({
+      kind: "github-issue",
+      url: "https://github.com/acme/app/issues/12",
+      owner: "acme",
+      repo: "app",
+      number: 12,
+      connectionId: "c1",
+      title: "Login fails",
+    });
+    expect(explorationIssueFromJira(jira)).toEqual({
+      kind: "jira-issue",
+      key: "ABC-7",
+      connectionId: "j1",
+      title: "Speed up search",
+      url: "https://acme.atlassian.net/browse/ABC-7",
+    });
+    expect(explorationIssueKey(explorationIssueFromGitHub(github))).toBe("#12");
+    expect(explorationIssueKey(explorationIssueFromJira(jira))).toBe("ABC-7");
+  });
+
+  it("lists a repo's GitHub issues before its Jira issues", () => {
+    const rows = issueChoices({ id: "r1", name: "app" }, [github], [jira]);
+    expect(rows.map((r) => [r.repoName, r.key, r.issue.kind])).toEqual([
+      ["app", "#12", "github-issue"],
+      ["app", "ABC-7", "jira-issue"],
+    ]);
+  });
+
+  it("filters by key, title and labels, every word, case-insensitive", () => {
+    const rows = issueChoices({ id: "r1", name: "app" }, [github], [jira]);
+    const keys = (query: string) => filterIssueChoices(rows, query).map((r) => r.key);
+    expect(keys("  ")).toEqual(["#12", "ABC-7"]);
+    expect(keys("abc-7")).toEqual(["ABC-7"]);
+    expect(keys("#12")).toEqual(["#12"]);
+    expect(keys("LOGIN")).toEqual(["#12"]);
+    expect(keys("perf search")).toEqual(["ABC-7"]);
+    expect(keys("perf login")).toEqual([]);
   });
 });

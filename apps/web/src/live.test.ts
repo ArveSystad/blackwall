@@ -409,6 +409,7 @@ describe("applyServerEvent", () => {
       id: "e1",
       title: "Auth",
       repoIds: ["r1"],
+      issue: null,
       busy,
       unread: false,
       createdAt: new Date(0),

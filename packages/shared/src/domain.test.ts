@@ -10,6 +10,8 @@ import {
   chatStateSchema,
   MAX_TITLE_CHARS,
   explorationPatchSchema,
+  ISSUE_EXCERPT_CHARS,
+  issueExcerpt,
   explorationSchema,
   newExplorationInputSchema,
   taskResumeInputSchema,
@@ -1372,11 +1374,14 @@ describe("repoIssuesSchema", () => {
           repoId: "r1",
           connectionId: "c1",
           assignees: ["ola"],
+          labels: ["bug"],
+          excerpt: "Rounding happens per line.",
         },
       ],
       errors: [],
     });
     expect(parsed.issues[0]!.assignees).toEqual(["ola"]);
+    expect(parsed.issues[0]!.labels).toEqual(["bug"]);
     expect(parsed.issues[0]!.updatedAt).toEqual(new Date(now));
     expect(repoIssuesSchema.safeParse({ issues: [{}], errors: [] }).success).toBe(false);
   });
@@ -1951,6 +1956,7 @@ describe("explorations", () => {
     id: "e1",
     title: "Auth flow",
     repoIds: ["r1", "r2"],
+    issue: null,
     busy: false,
     unread: true,
     createdAt: "2026-10-14T10:00:00.000Z",
@@ -1985,6 +1991,62 @@ describe("explorations", () => {
     expect(explorationPatchSchema.parse({ repoIds: ["r2", "r1"] })).toEqual({
       repoIds: ["r2", "r1"],
     });
+  });
+
+  const githubIssue = {
+    kind: "github-issue",
+    url: "https://github.com/acme/app/issues/12",
+    owner: "acme",
+    repo: "app",
+    number: 12,
+    connectionId: null,
+    title: "Login fails",
+  };
+  const jiraIssue = {
+    kind: "jira-issue",
+    key: "ABC-7",
+    connectionId: "c1",
+    title: "Speed up search",
+    url: "https://acme.atlassian.net/browse/ABC-7",
+  };
+
+  it("carries an attached GitHub or Jira issue, or none", () => {
+    expect(explorationSchema.parse({ ...exploration, issue: githubIssue }).issue).toEqual(
+      githubIssue,
+    );
+    expect(explorationSchema.parse({ ...exploration, issue: jiraIssue }).issue).toEqual(jiraIssue);
+    expect(
+      explorationSchema.safeParse({ ...exploration, issue: { ...githubIssue, kind: "github-pr" } })
+        .success,
+    ).toBe(false);
+    expect(explorationSchema.safeParse({ ...exploration, issue: undefined }).success).toBe(false);
+  });
+
+  it("attaches and detaches an issue in a patch", () => {
+    expect(explorationPatchSchema.parse({ issue: jiraIssue })).toEqual({ issue: jiraIssue });
+    expect(explorationPatchSchema.parse({ issue: null })).toEqual({ issue: null });
+    expect(explorationPatchSchema.parse({})).toEqual({});
+    expect(
+      explorationPatchSchema.safeParse({ issue: { ...jiraIssue, kind: "free-text" } }).success,
+    ).toBe(false);
+    expect(explorationPatchSchema.safeParse({ issue: { ...jiraIssue, url: "x" } }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe("issueExcerpt", () => {
+  it("collapses whitespace", () => {
+    expect(issueExcerpt("  Steps:\n\n1. open\t the app  ")).toBe("Steps: 1. open the app");
+    expect(issueExcerpt(null)).toBe("");
+  });
+
+  it("cuts long text with an ellipsis", () => {
+    const cut = issueExcerpt("word ".repeat(200));
+    expect(cut.length).toBeLessThanOrEqual(ISSUE_EXCERPT_CHARS);
+    expect(cut.endsWith("…")).toBe(true);
+    expect(issueExcerpt("abcdef", 4)).toBe("abc…");
+    expect(issueExcerpt("abcd", 4)).toBe("abcd");
   });
 });
 

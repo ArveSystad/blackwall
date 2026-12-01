@@ -79,12 +79,16 @@ export function createExplorationService({ explorations, repos, chat }: Explorat
       return toExploration(rowOf(row.id));
     },
 
-    /** Renames it or changes its scope (every repo must be registered). */
+    /**
+     * Renames it, changes its scope (every repo must be registered) or
+     * attaches an issue (null detaches it; not checked against the scope).
+     */
     update(id: string, patch: ExplorationPatch): Exploration {
       rowOf(id);
       const next = {
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.repoIds !== undefined ? { repoIds: checkedScope(patch.repoIds) } : {}),
+        ...(patch.issue !== undefined ? { issue: patch.issue } : {}),
       };
       return toExploration(explorations.update(id, next));
     },

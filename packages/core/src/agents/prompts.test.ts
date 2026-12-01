@@ -5,6 +5,9 @@ import {
   CHAT_HISTORY_ENTRY_CHARS,
   chatStatePrompt,
   chatSystemPrompt,
+  EXPLORE_ATTACHED_ISSUE_CHARS,
+  EXPLORE_ISSUES_MAX_CHARS,
+  EXPLORE_ISSUES_PER_REPO,
   exploreStatePrompt,
   exploreSystemPrompt,
   findingsContract,
@@ -624,6 +627,101 @@ describe("exploration prompts", () => {
       history: [{ role: "user", text: "Hi" }],
     });
     expect(prompt).toContain("## Earlier conversation\n\n**User:** Hi");
+  });
+
+  const repo = (id: string, name: string, issues?: { key: string; title: string }[]) => ({
+    id,
+    name,
+    host: null,
+    tasks: [],
+    backlog: [],
+    ...(issues ? { issues: issues.map((i) => ({ labels: [], excerpt: "", ...i })) } : {}),
+  });
+  const many = (n: number, prefix = "#") =>
+    Array.from({ length: n }, (_, i) => ({ key: `${prefix}${i + 1}`, title: `Issue ${i + 1}` }));
+
+  it("lists each repo's issues with key, title, labels and excerpt", () => {
+    const prompt = exploreStatePrompt({
+      repos: [
+        {
+          ...repo("r1", "web"),
+          issues: [
+            { key: "#12", title: "Login fails", labels: ["bug", "ui"], excerpt: "Steps:\n  open" },
+          ],
+        },
+        repo("r2", "api", []),
+        repo("r3", "jobs", [{ key: "ABC-7", title: "Retry queue" }]),
+      ],
+      text: "Which issues touch login?",
+    });
+    expect(prompt).toContain(
+      "### Issues\n\nweb:\n\n- `#12` Login fails · labels bug, ui · Steps: open\n\njobs:\n\n- `ABC-7` Retry queue\n",
+    );
+    expect(prompt).not.toContain("api:");
+    expect(prompt.indexOf("#### jobs")).toBeLessThan(prompt.indexOf("### Issues"));
+    expect(prompt.indexOf("### Issues")).toBeLessThan(prompt.indexOf("## Message"));
+  });
+
+  it("leaves the Issues section out when no repo has issues", () => {
+    const prompt = exploreStatePrompt({
+      repos: [repo("r1", "web", []), repo("r2", "api")],
+      text: "Hi",
+    });
+    expect(prompt).not.toContain("### Issues");
+    expect(prompt).not.toContain("### Attached issue");
+  });
+
+  it("caps issues per repo and notes how many were left out", () => {
+    const prompt = exploreStatePrompt({
+      repos: [repo("r1", "web", many(EXPLORE_ISSUES_PER_REPO + 5))],
+      text: "Hi",
+    });
+    expect(prompt).toContain(`- \`#${EXPLORE_ISSUES_PER_REPO}\``);
+    expect(prompt).not.toContain(`- \`#${EXPLORE_ISSUES_PER_REPO + 1}\``);
+    expect(prompt).toContain("(5 more not listed)");
+  });
+
+  it("splits the character budget so one repo cannot crowd out the others", () => {
+    const long = (n: number, prefix: string) =>
+      many(n, prefix).map((i) => ({ ...i, excerpt: "x".repeat(400) }));
+    const prompt = exploreStatePrompt({
+      repos: [repo("r1", "web", long(25, "#")), repo("r2", "api", long(25, "API-"))],
+      text: "Hi",
+    });
+    const section = prompt.slice(prompt.indexOf("### Issues"), prompt.indexOf("## Message"));
+    expect(section.length).toBeLessThan(EXPLORE_ISSUES_MAX_CHARS + 200);
+    expect(section).toContain("- `#1`");
+    expect(section).toContain("- `API-1`");
+    expect(section.match(/more not listed/g)).toHaveLength(2);
+  });
+
+  it("carries the attached issue capped, or a line when it could not be read", () => {
+    const full = exploreStatePrompt({
+      repos: [repo("r1", "web")],
+      text: "Hi",
+      attachedIssue: {
+        key: "#12",
+        title: "Login fails",
+        context: `# Issue #12\n\n${"y".repeat(EXPLORE_ATTACHED_ISSUE_CHARS)}`,
+      },
+    });
+    const section = full.slice(full.indexOf("### Attached issue"), full.indexOf("## Message"));
+    expect(section).toContain("# Issue #12");
+    expect(section.length).toBeLessThan(EXPLORE_ATTACHED_ISSUE_CHARS + 50);
+    expect(section).toContain("…");
+
+    const failed = exploreStatePrompt({
+      repos: [repo("r1", "web")],
+      text: "Hi",
+      attachedIssue: { key: "ABC-7", title: "Retry queue", context: null },
+    });
+    expect(failed).toContain(
+      "### Attached issue\n\nABC-7 · Retry queue (details could not be read)\n",
+    );
+  });
+
+  it("tells the assistant about issues and the attached issue", () => {
+    expect(exploreSystemPrompt()).toContain("`Attached issue`");
   });
 
   it("offers only create-task, with a scope repo and references", () => {

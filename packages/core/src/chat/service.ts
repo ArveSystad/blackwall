@@ -7,12 +7,14 @@ import {
   chatReplyJsonSchema,
   chatReplySchema,
   cliEnvFor,
+  originRef,
   remoteHost,
   type AgentCli,
   type ChatAction,
   type ChatActionProposal,
   type ChatMessage,
   type ChatState,
+  type ExplorationIssue,
   type Repo,
   type ServerEvent,
   type Task,
@@ -27,6 +29,7 @@ import {
   type ChatFocus,
   type ChatStateQuestion,
   type ChatStateRepo,
+  type ExploreStateIssue,
 } from "../agents/prompts.js";
 import type { ExplorationRow, Repositories } from "../db/repositories.js";
 import { ExplorationNotFoundError } from "../explorations/errors.js";
@@ -110,6 +113,17 @@ export interface ChatServiceOptions {
   >;
   /** Earlier messages a turn on a fresh CLI session carries; defaults to {@link CHAT_HISTORY_LIMIT}. */
   historyLimit?: number;
+  /**
+   * A scope repo's open issues (GitHub and Jira), newest first, for an
+   * exploration turn's state block; never asks for a token. Failures, slow
+   * answers and aborts leave the repo without issues.
+   */
+  scopeIssues?: (repo: Repo, signal: AbortSignal) => Promise<ExploreStateIssue[]>;
+  /** An exploration's attached issue as Inform markdown; undefined when it cannot be read. */
+  attachedIssueContext?: (
+    issue: ExplorationIssue,
+    signal: AbortSignal,
+  ) => Promise<string | undefined>;
   /** The model chat turns run on for a CLI; undefined runs the CLI's default. */
   modelFor: (cli: AgentCli) => string | undefined;
   publish: (event: ServerEvent) => void;
@@ -122,6 +136,36 @@ export const CHAT_HISTORY_LIMIT = 20;
 
 /** At most one `chat.upserted` per this many ms while a reply streams in as the draft. */
 export const CHAT_DRAFT_THROTTLE_MS = 100;
+
+/** Longest an exploration turn waits for issues before it answers without them. */
+export const ISSUE_FETCH_TIMEOUT_MS = 10_000;
+
+/**
+ * `promise`'s value, or `fallback` once it rejects, `ms` pass or `signal`
+ * aborts (at once when it already has). Never rejects; cleans up after itself.
+ */
+function settle<T>(
+  promise: Promise<T>,
+  fallback: T,
+  signal: AbortSignal,
+  ms = ISSUE_FETCH_TIMEOUT_MS,
+): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => undefined);
+    return Promise.resolve(fallback);
+  }
+  return new Promise<T>((resolve) => {
+    const done = (value: T) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      resolve(value);
+    };
+    const onAbort = () => done(fallback);
+    const timer = setTimeout(onAbort, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(done, () => done(fallback));
+  });
+}
 
 /** One conversation (a repo's, a task's or an exploration's): the state clients see, plus the CLI session and the running turn. */
 interface ChatEntry {
@@ -219,6 +263,8 @@ export function createChatService({
   explorations,
   explorationMessages,
   historyLimit = CHAT_HISTORY_LIMIT,
+  scopeIssues,
+  attachedIssueContext,
   modelFor,
   publish,
 }: ChatServiceOptions) {
@@ -387,18 +433,69 @@ export function createChatService({
       .map(({ id, question }) => ({ id, question }));
   }
 
-  /** The prompt pieces of an exploration turn, over its live scope repos (home first). */
-  function explorationTurn(scopeRepos: readonly Repo[], text: string) {
+  /** Issues an exploration turn reads: each scope repo's, and the attached issue's context. */
+  interface TurnIssues {
+    /** By scope repo, in scope order. */
+    issues: readonly (readonly ExploreStateIssue[])[];
+    context: string | undefined;
+  }
+
+  /**
+   * Reads each scope repo's open issues and the attached `issue`'s context in
+   * parallel; anything that fails, is slow or is aborted is left out.
+   */
+  async function readIssues(
+    scopeRepos: readonly Repo[],
+    issue: ExplorationIssue | null,
+    signal: AbortSignal,
+  ): Promise<TurnIssues> {
+    const [issues, context] = await Promise.all([
+      Promise.all(
+        scopeRepos.map((r) =>
+          scopeIssues
+            ? settle(
+                Promise.resolve().then(() => scopeIssues(r, signal)),
+                [] as ExploreStateIssue[],
+                signal,
+              )
+            : Promise.resolve([] as ExploreStateIssue[]),
+        ),
+      ),
+      issue && attachedIssueContext
+        ? settle(
+            Promise.resolve().then(() => attachedIssueContext(issue, signal)),
+            undefined,
+            signal,
+          )
+        : Promise.resolve(undefined),
+    ]);
+    return { issues, context };
+  }
+
+  /**
+   * The prompt pieces of an exploration turn, over its live scope repos (home
+   * first), with their `read` issues and the attached `issue`.
+   */
+  function explorationTurn(
+    scopeRepos: readonly Repo[],
+    text: string,
+    issue: ExplorationIssue | null,
+    { issues, context }: TurnIssues,
+  ) {
     const home = scopeRepos[0]!;
     const unarchived = tasks.list().filter((t) => t.archivedAt === null);
     const state = {
-      repos: scopeRepos.map((r) => ({
+      repos: scopeRepos.map((r, i) => ({
         id: r.id,
         name: r.name,
         host: remoteHost(r.remoteUrl),
         tasks: unarchived.filter((t) => t.repoId === r.id),
         backlog: backlogItems.list(r.id),
+        issues: issues[i] ?? [],
       })),
+      ...(issue
+        ? { attachedIssue: { key: originRef(issue), title: issue.title, context: context ?? null } }
+        : {}),
       memories: memories.relevant(home.id, text),
       text,
     };
@@ -437,13 +534,15 @@ export function createChatService({
 
   /**
    * Runs one turn. `repo` is the conversation's repo, or an exploration's home;
-   * `scopeRepos` (explorations only) are its live scope repos, home first.
+   * `scopeRepos` (explorations only) are its live scope repos, home first,
+   * and `issue` the exploration's attached issue.
    */
   async function runTurn(
     entry: ChatEntry,
     repo: Repo,
     text: string,
     scopeRepos: readonly Repo[] | null = null,
+    issue: ExplorationIssue | null = null,
   ): Promise<void> {
     const generation = entry.generation;
     const current = () => entry.generation === generation;
@@ -479,7 +578,18 @@ export function createChatService({
     try {
       const adapter = adapters[cli];
       if (!adapter) throw new Error(`No adapter for the ${cli} CLI`);
-      const exploring = scopeRepos ? explorationTurn(scopeRepos, text) : null;
+      let exploring: ReturnType<typeof explorationTurn> | null = null;
+      if (scopeRepos) {
+        let read: TurnIssues = { issues: [], context: undefined };
+        if (scopeIssues || (issue && attachedIssueContext)) {
+          if (current()) update(entry, { activity: "Reading issues" });
+          read = await readIssues(scopeRepos, issue, controller.signal);
+          // Cleared, forgotten, reset or shut down while reading: never start the CLI.
+          if (!current() || controller.signal.aborted) return;
+          update(entry, { activity: null });
+        }
+        exploring = explorationTurn(scopeRepos, text, issue, read);
+      }
       const repoTasks = exploring
         ? []
         : tasks.list().filter((t) => t.repoId === repo.id && t.archivedAt === null);
@@ -702,9 +812,11 @@ export function createChatService({
       if (entry.state.busy) throw new ChatBusyError();
       let repo: Repo;
       let scopeRepos: Repo[] | null = null;
+      let issue: ExplorationIssue | null = null;
       if (scope.kind === "exploration") {
         const row = explorationOf(scope.explorationId);
         scopeRepos = liveScope(row);
+        issue = row.issue ?? null;
         if (scopeRepos.length === 0) throw new RepoNotFoundError(row.repoIds[0]!);
         repo = scopeRepos[0]!;
         const firstMessage = !entry.state.messages.some((m) => m.role === "user");
@@ -719,7 +831,7 @@ export function createChatService({
       const state = append(entry, message("user", trimmed), {
         patch: { busy: true, activity: null, draft: null },
       });
-      const turn: Promise<void> = runTurn(entry, repo, trimmed, scopeRepos).finally(() => {
+      const turn: Promise<void> = runTurn(entry, repo, trimmed, scopeRepos, issue).finally(() => {
         if (entry.turn === turn) entry.turn = null;
       });
       entry.turn = turn;

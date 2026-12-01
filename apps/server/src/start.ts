@@ -365,6 +365,37 @@ export async function startBlackwall(config: BlackwallConfig): Promise<RunningBl
       messages: repositories.chatMessages,
       explorations: repositories.explorations,
       explorationMessages: repositories.explorationMessages,
+      // Discover reads issues with the connections there are, never asking for a token.
+      scopeIssues: async (repo, signal) => {
+        const [gh, jr] = await Promise.all([
+          repoIssues.listRepoIssues(repo, signal),
+          jiraIssues.listRepoJiraIssues(repo, signal),
+        ]);
+        return [
+          ...gh.issues.map((i) => ({
+            key: `#${i.number}`,
+            title: i.title,
+            labels: i.labels,
+            excerpt: i.excerpt,
+          })),
+          ...jr.issues.map((i) => ({
+            key: i.key,
+            title: i.title,
+            labels: i.labels,
+            excerpt: i.excerpt,
+          })),
+        ];
+      },
+      attachedIssueContext: async (issue, signal) => {
+        try {
+          return issue.kind === "github-issue"
+            ? await github.issueContext(issue, signal)
+            : await jira.issueContext(issue, signal);
+        } catch {
+          // A missing token or an unreadable issue leaves the turn without its details.
+          return undefined;
+        }
+      },
       modelFor,
       publish,
     });

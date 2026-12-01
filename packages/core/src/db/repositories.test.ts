@@ -466,6 +466,22 @@ describe("explorations", () => {
     expect(renamed.updatedAt.getTime()).toBeGreaterThan(a.updatedAt.getTime());
   });
 
+  it("round-trips the attached issue", () => {
+    const e = r.explorations.insert({ title: "A", repoIds: ["r1"] });
+    expect(r.explorations.get(e.id)!.issue).toBeNull();
+    const issue = {
+      kind: "jira-issue" as const,
+      key: "ABC-7",
+      connectionId: null,
+      title: "Speed up search",
+      url: "https://acme.atlassian.net/browse/ABC-7",
+    };
+    expect(r.explorations.update(e.id, { issue }).issue).toEqual(issue);
+    expect(r.explorations.get(e.id)!.issue).toEqual(issue);
+    expect(r.explorations.update(e.id, { issue: null }).issue).toBeNull();
+    expect(r.explorations.get(e.id)!.issue).toBeNull();
+  });
+
   it("sets unread without bumping updatedAt", () => {
     const at = new Date("2026-10-14T10:00:00.000Z");
     const e = r.explorations.insert({ title: "A", repoIds: ["r1"], updatedAt: at });

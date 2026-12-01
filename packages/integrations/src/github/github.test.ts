@@ -1141,6 +1141,8 @@ describe("repository issues search", () => {
     author: { login: "kari" },
     repository: { name: "shop", owner: { login: "acme" } },
     assignees: { nodes: [{ login: "ola" }, { login: "kari" }] },
+    labels: { nodes: [{ name: "bug" }, null, { name: "ui" }] },
+    bodyText: "Steps:\n\n  open the cart",
     ...patch,
   });
   const answering = (body: unknown) =>
@@ -1157,6 +1159,8 @@ describe("repository issues search", () => {
       variables: { search: string };
     };
     expect(query).toContain("assignees(first: 10)");
+    expect(query).toContain("labels(first: 10)");
+    expect(query).toContain("bodyText");
     expect(variables.search).toBe(
       "repo:acme/shop is:issue is:open archived:false sort:updated-desc",
     );
@@ -1166,7 +1170,13 @@ describe("repository issues search", () => {
     const github = answering({
       data: {
         search: {
-          nodes: [node(1), node(2, { assignees: { nodes: [] } }), node(3, { assignees: null }), {}],
+          nodes: [
+            node(1),
+            node(2, { assignees: { nodes: [] } }),
+            node(3, { assignees: null }),
+            node(4, { labels: null, bodyText: null }),
+            {},
+          ],
         },
       },
     });
@@ -1185,9 +1195,12 @@ describe("repository issues search", () => {
         author: "kari",
         updatedAt: "2026-10-01T10:00:00Z",
         assignees: ["ola", "kari"],
+        labels: ["bug", "ui"],
+        excerpt: "Steps: open the cart",
       },
       expect.objectContaining({ number: 2, assignees: [] }),
       expect.objectContaining({ number: 3, assignees: [] }),
+      expect.objectContaining({ number: 4, labels: [], excerpt: "" }),
     ]);
   });
 

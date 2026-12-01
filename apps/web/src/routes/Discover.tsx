@@ -2,6 +2,7 @@ import {
   DEFAULT_EXPLORATION_TITLE,
   MAX_TITLE_CHARS,
   type Exploration,
+  type ExplorationIssue,
   type ExplorationPatch,
   type RepoView,
 } from "@blackwall/shared";
@@ -12,9 +13,10 @@ import { ApiError, deleteExploration, markExplorationRead, updateExploration } f
 import { ChatComposer } from "../components/chat/ChatComposer";
 import { ChatBusyLine, ChatLog, ClearChatDialog } from "../components/chat/ChatLog";
 import { useChatConversation } from "../components/chat/use-chat-conversation";
+import { AttachIssueDialog } from "../components/AttachIssueDialog";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState } from "../components/EmptyState";
-import { PlusIcon, StarIcon, TrashIcon } from "../components/icons";
+import { CloseIcon, IssueIcon, PlusIcon, StarIcon, TrashIcon } from "../components/icons";
 import { Button } from "../components/ui/button";
 import { ErrorText } from "../components/ui/field";
 import { Kbd } from "../components/ui/kbd";
@@ -23,6 +25,7 @@ import {
   defaultStartScope,
   discoverSearch,
   explorationDot,
+  explorationIssueKey,
   explorationOfSearch,
   liveScopeRepos,
   lockedScopeReason,
@@ -370,6 +373,7 @@ function ExplorationConversation({
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [headerError, setHeaderError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [attaching, setAttaching] = useState(false);
   const { canClear, sending, clear, chat } = conversation;
   useComposerFocus(exploration.id, textarea);
 
@@ -386,19 +390,28 @@ function ExplorationConversation({
     );
   }, [active, unread, exploration.id, queryClient]);
 
-  /** Not optimistic: the controls show the cached value until the server took the change. */
-  async function patch(change: ExplorationPatch, failure: string): Promise<boolean> {
-    setHeaderError(null);
+  /**
+   * Not optimistic: the controls show the cached value until the server took the change.
+   * Resolves to the error text when it failed, else null.
+   */
+  async function save(change: ExplorationPatch, failure: string): Promise<string | null> {
     try {
       const next = await updateExploration(exploration.id, change);
       queryClient.setQueryData<Exploration[]>(queryKeys.explorations, (list) =>
         list?.map((e) => (e.id === next.id ? next : e)),
       );
-      return true;
+      return null;
     } catch (cause) {
-      setHeaderError(`${failure}: ${errorMessage(cause)}`);
-      return false;
+      return `${failure}: ${errorMessage(cause)}`;
     }
+  }
+
+  /** {@link save}, showing a failure under the header. */
+  async function patch(change: ExplorationPatch, failure: string): Promise<boolean> {
+    setHeaderError(null);
+    const error = await save(change, failure);
+    setHeaderError(error);
+    return error === null;
   }
 
   if (chat.isError && chat.error instanceof ApiError && chat.error.status === 404) {
@@ -425,6 +438,15 @@ function ExplorationConversation({
           >
             Clear
           </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={live.length === 0}
+            onClick={() => setAttaching(true)}
+          >
+            <IssueIcon size="sm" />
+            Attach issue
+          </Button>
           <Button variant="destructive-ghost" size="sm" onClick={() => setDeleting(true)}>
             <TrashIcon size="sm" />
             Delete
@@ -435,6 +457,12 @@ function ExplorationConversation({
           onChange={(repoIds) => void patch({ repoIds }, "Could not change the scope")}
           repos={repos.data}
         />
+        {exploration.issue && (
+          <AttachedIssue
+            issue={exploration.issue}
+            onRemove={() => void patch({ issue: null }, "Could not remove the issue")}
+          />
+        )}
         {headerError && <ErrorText>{headerError}</ErrorText>}
       </header>
       <div className="mx-auto flex min-h-0 w-full max-w-[880px] flex-1 flex-col">
@@ -450,6 +478,13 @@ function ExplorationConversation({
         />
       </div>
       <ClearChatDialog conversation={conversation} textareaRef={textarea} />
+      {attaching && (
+        <AttachIssueDialog
+          repos={live}
+          onAttach={(issue) => save({ issue }, "Could not attach the issue")}
+          onClose={() => setAttaching(false)}
+        />
+      )}
       {deleting && (
         <ConfirmDialog
           title="Delete this exploration?"
@@ -472,6 +507,36 @@ function ExplorationConversation({
         </ConfirmDialog>
       )}
     </>
+  );
+}
+
+/** The issue pinned to an exploration: its key and title, linking to it, and a remove button. */
+function AttachedIssue({ issue, onRemove }: { issue: ExplorationIssue; onRemove: () => void }) {
+  const key = explorationIssueKey(issue);
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <span className="label text-muted-foreground">Issue</span>
+      <span className="bw-chamfer bw-chamfer-pill inline-flex h-6 min-w-0 items-center gap-1.5 bg-muted pr-0.5 pl-2 text-[12px] text-foreground [--bw-chamfer-line:var(--border)]">
+        <a
+          href={issue.url}
+          target="_blank"
+          rel="noreferrer"
+          className="flex min-w-0 items-center gap-1.5 text-foreground no-underline hover:underline"
+        >
+          <span className="mono shrink-0 text-muted-foreground">{key}</span>
+          <span className="max-w-[420px] truncate">{issue.title}</span>
+        </a>
+        <button
+          type="button"
+          aria-label={`Remove ${key} from the exploration`}
+          title="Remove issue"
+          onClick={onRemove}
+          className="inline-flex size-5 items-center justify-center text-muted-foreground hover:text-foreground-strong"
+        >
+          <CloseIcon size="sm" />
+        </button>
+      </span>
+    </div>
   );
 }
 

@@ -1,4 +1,5 @@
-import type { Exploration } from "@blackwall/shared";
+import type { Exploration, ExplorationIssue, RepoIssue, RepoJiraIssue } from "@blackwall/shared";
+import { issueOrigin } from "./assigned-issues";
 
 /**
  * Discover, the second top-level mode beside Work. It is a root search param, not a path, so the
@@ -181,4 +182,79 @@ export function takeComposerFocusRequest(target: string): boolean {
 export function onComposerFocusRequest(listener: () => void): () => void {
   focusListeners.add(listener);
   return () => focusListeners.delete(listener);
+}
+
+/** The attachment for a listed GitHub issue: its task origin plus the title. */
+export function explorationIssueFromGitHub(
+  issue: Pick<RepoIssue, "url" | "owner" | "repo" | "number" | "connectionId" | "title">,
+): ExplorationIssue {
+  return { ...issueOrigin(issue), title: issue.title };
+}
+
+/** The attachment for a listed Jira issue: its task origin plus the title and link. */
+export function explorationIssueFromJira(
+  issue: Pick<RepoJiraIssue, "key" | "connectionId" | "title" | "url">,
+): ExplorationIssue {
+  return {
+    kind: "jira-issue",
+    key: issue.key,
+    connectionId: issue.connectionId,
+    title: issue.title,
+    url: issue.url,
+  };
+}
+
+/** An attached issue's short key: `#12` for GitHub, the Jira key. */
+export function explorationIssueKey(issue: ExplorationIssue): string {
+  return issue.kind === "github-issue" ? `#${issue.number}` : issue.key;
+}
+
+/** One row of the Attach issue dialog. */
+export interface IssueChoice {
+  repoId: string;
+  repoName: string;
+  /** `#12` or `ABC-7`. */
+  key: string;
+  title: string;
+  labels: readonly string[];
+  issue: ExplorationIssue;
+}
+
+/** The Attach issue dialog's rows from a repo's listed GitHub and Jira issues, GitHub first. */
+export function issueChoices(
+  repo: { id: string; name: string },
+  github: readonly RepoIssue[],
+  jira: readonly RepoJiraIssue[],
+): IssueChoice[] {
+  return [
+    ...github.map((i) => ({
+      repoId: repo.id,
+      repoName: repo.name,
+      key: `#${i.number}`,
+      title: i.title,
+      labels: i.labels,
+      issue: explorationIssueFromGitHub(i),
+    })),
+    ...jira.map((i) => ({
+      repoId: repo.id,
+      repoName: repo.name,
+      key: i.key,
+      title: i.title,
+      labels: i.labels,
+      issue: explorationIssueFromJira(i),
+    })),
+  ];
+}
+
+/** Rows whose key, title or labels hold every word of `query`, case-insensitive; all when blank. */
+export function filterIssueChoices<C extends Pick<IssueChoice, "key" | "title" | "labels">>(
+  rows: readonly C[],
+  query: string,
+): C[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [...rows];
+  return rows.filter((row) => {
+    const text = [row.key, row.title, ...row.labels].join(" ").toLowerCase();
+    return words.every((word) => text.includes(word));
+  });
 }

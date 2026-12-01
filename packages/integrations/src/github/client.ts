@@ -1,4 +1,5 @@
 import { Octokit } from "@octokit/rest";
+import { issueExcerpt } from "@blackwall/shared";
 import { githubApiUrl, githubFailureReason, type Fetch } from "../connection-test.js";
 import type { ReviewPayload } from "./review.js";
 
@@ -466,11 +467,17 @@ const ASSIGNED_ISSUES_QUERY = `query AssignedIssues($search: String!) {
 export interface GitHubRepoIssue extends GitHubAssignedIssue {
   /** Logins of the issue's assignees (at most 10). */
   assignees: string[];
+  /** Label names (at most 10). */
+  labels: string[];
+  /** The body's opening as plain text, cut by `issueExcerpt`. */
+  excerpt: string;
 }
 
 /** An `Issue` node of the repository issues search. */
 interface RepoIssueNode extends AssignedIssueNode {
   assignees?: { nodes?: ({ login: string } | null)[] } | null;
+  labels?: { nodes?: ({ name: string } | null)[] } | null;
+  bodyText?: string | null;
 }
 
 const REPO_ISSUES_QUERY = `query RepoIssues($search: String!) {
@@ -484,6 +491,8 @@ const REPO_ISSUES_QUERY = `query RepoIssues($search: String!) {
         author { login }
         repository { name owner { login } }
         assignees(first: 10) { nodes { login } }
+        labels(first: 10) { nodes { name } }
+        bodyText
       }
     }
   }
@@ -966,6 +975,8 @@ export function createGitHubClient(credentials: GitHubCredentials, fetchImpl: Fe
               author: node.author?.login ?? null,
               updatedAt: node.updatedAt ?? new Date(0).toISOString(),
               assignees: (node.assignees?.nodes ?? []).flatMap((a) => (a ? [a.login] : [])),
+              labels: (node.labels?.nodes ?? []).flatMap((l) => (l ? [l.name] : [])),
+              excerpt: issueExcerpt(node.bodyText),
             },
           ];
         });

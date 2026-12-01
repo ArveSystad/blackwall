@@ -34,6 +34,7 @@ import {
   type ChatAction,
   type CliEnv,
   type DeliveryTarget,
+  type ExplorationIssue,
   type FollowUp,
   type RoleAgents,
   type Stage,
@@ -349,6 +350,8 @@ export const explorations = sqliteTable("explorations", {
     .$type<string[]>()
     .notNull()
     .default(sql`'[]'`),
+  /** The issue pinned to it, whose full details go into every turn; null: none. */
+  issue: text("issue", { mode: "json" }).$type<ExplorationIssue | null>(),
   /** A reply (or error) finished that the user has not looked at yet. */
   unread: integer("unread", { mode: "boolean" }).notNull().default(false),
   createdAt: createdAt(),

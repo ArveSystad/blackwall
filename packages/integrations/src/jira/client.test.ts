@@ -20,7 +20,7 @@ describe("searchIssues", () => {
     expect(url.origin + url.pathname).toBe("https://acme.atlassian.net/rest/api/3/search/jql");
     expect(url.searchParams.get("jql")).toBe('project = "ABC"');
     expect(url.searchParams.get("fields")).toBe(
-      "summary,issuetype,status,assignee,reporter,updated",
+      "summary,issuetype,status,assignee,reporter,updated,labels,description",
     );
     expect(url.searchParams.get("maxResults")).toBe("50");
     const basic = Buffer.from(`ada@acme.test:jira-secret-token`).toString("base64");

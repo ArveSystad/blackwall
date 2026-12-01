@@ -450,8 +450,11 @@ export function createExplorationsRepository(db: Db) {
     insert(values: NewExploration): ExplorationRow {
       return db.insert(explorations).values(values).returning().get();
     },
-    /** Changes the title or scope; bumps `updatedAt`. */
-    update(id: string, patch: Pick<Patch<NewExploration>, "title" | "repoIds">): ExplorationRow {
+    /** Changes the title, scope or attached issue; bumps `updatedAt`. */
+    update(
+      id: string,
+      patch: Pick<Patch<NewExploration>, "title" | "repoIds" | "issue">,
+    ): ExplorationRow {
       return required(
         db
           .update(explorations)

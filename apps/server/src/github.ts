@@ -127,6 +127,15 @@ export function createGitHubOrigin({ connections, fetch: fetchImpl }: GitHubOrig
   const issueOrigin = (task: Task): IssueOrigin | undefined =>
     task.origin.kind === "github-issue" ? task.origin : undefined;
 
+  /** The issue (description and comments) as Inform markdown. */
+  async function issueContext(issue: IssueOrigin, signal?: AbortSignal): Promise<string> {
+    const result = await informFromIssue(await credentials(issue), issue, {
+      ...(signal ? { signal } : {}),
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
+    return result.markdown;
+  }
+
   async function prClient(origin: PrOrigin | IssueOrigin) {
     return createGitHubClient(await credentials(origin), fetchImpl);
   }
@@ -224,13 +233,7 @@ export function createGitHubOrigin({ connections, fetch: fetchImpl }: GitHubOrig
 
     originContext: (async (task, signal) => {
       const issue = issueOrigin(task);
-      if (issue) {
-        const result = await informFromIssue(await credentials(issue), issue, {
-          signal,
-          ...(fetchImpl ? { fetch: fetchImpl } : {}),
-        });
-        return result.markdown;
-      }
+      if (issue) return issueContext(issue, signal);
       const origin = prOrigin(task);
       if (!origin) return undefined;
       const jira = await jiraCredentials();
@@ -242,6 +245,9 @@ export function createGitHubOrigin({ connections, fetch: fetchImpl }: GitHubOrig
       });
       return result.markdown;
     }) satisfies OriginContextProvider,
+
+    /** A GitHub issue (description and comments) as Inform markdown, outside any task. */
+    issueContext,
 
     /**
      * The open PRs of the stack the PR belongs to, bottom first (see
@@ -911,7 +917,7 @@ export function createRepoIssueSource({ connections, fetch: fetchImpl }: RepoIss
      * when the repo has no GitHub remote or its connection has no token; a
      * host failure is listed in `errors`, never thrown.
      */
-    async listRepoIssues(repo: Repo): Promise<RepoIssues> {
+    async listRepoIssues(repo: Repo, signal?: AbortSignal): Promise<RepoIssues> {
       const none: RepoIssues = { issues: [], errors: [] };
       const slug = repo.remoteUrl ? parseRemoteSlug(repo.remoteUrl) : undefined;
       if (!repo.remoteUrl || !slug) return none;
@@ -921,7 +927,7 @@ export function createRepoIssueSource({ connections, fetch: fetchImpl }: RepoIss
       try {
         const { token } = await connections.credentialById(connection.id);
         const client = createGitHubClient({ baseUrl: connection.baseUrl, token }, fetchImpl);
-        const rows = await client.searchRepoIssues({ owner: slug.owner, repo: slug.repo });
+        const rows = await client.searchRepoIssues({ owner: slug.owner, repo: slug.repo }, signal);
         const issues = rows
           .map((issue) => ({
             ...issue,

@@ -122,6 +122,37 @@ describe("exploration routes", () => {
     expect((await request("/nope", { method: "PATCH", body: { title: "X" } })).status).toBe(404);
   });
 
+  it("attaches and detaches an issue, refusing an invalid one", async () => {
+    const e = repositories.explorations.insert({ title: "A", repoIds: [repoId] });
+    const issue = {
+      kind: "github-issue",
+      url: "https://github.com/acme/app/issues/12",
+      owner: "acme",
+      repo: "app",
+      number: 12,
+      connectionId: null,
+      title: "Login fails",
+    };
+    const attached = await request(`/${e.id}`, { method: "PATCH", body: { issue } });
+    expect(attached.status).toBe(200);
+    expect(explorationSchema.parse(await attached.json()).issue).toEqual(issue);
+    expect(repositories.explorations.get(e.id)!.issue).toEqual(issue);
+
+    const renamed = await request(`/${e.id}`, { method: "PATCH", body: { title: "B" } });
+    expect(explorationSchema.parse(await renamed.json()).issue).toEqual(issue);
+
+    const detached = await request(`/${e.id}`, { method: "PATCH", body: { issue: null } });
+    expect(detached.status).toBe(200);
+    expect(explorationSchema.parse(await detached.json()).issue).toBeNull();
+    expect(repositories.explorations.get(e.id)!.issue).toBeNull();
+
+    const bad = await request(`/${e.id}`, {
+      method: "PATCH",
+      body: { issue: { ...issue, kind: "github-pr" } },
+    });
+    expect(bad.status).toBe(400);
+  });
+
   it("marks read without changing updatedAt, and 404s an unknown id", async () => {
     const at = new Date("2026-10-14T10:00:00.000Z");
     const e = repositories.explorations.insert({ title: "A", repoIds: [repoId], updatedAt: at });

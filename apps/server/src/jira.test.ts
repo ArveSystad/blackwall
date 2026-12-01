@@ -148,6 +148,15 @@ describe("jiraIssueRoutes", () => {
           status: { name: "In Progress" },
           reporter: { displayName: "Kari" },
           assignee: { displayName: "Ada" },
+          labels: ["backend", "perf"],
+          description: {
+            type: "doc",
+            version: 1,
+            content: [
+              { type: "paragraph", content: [{ type: "text", text: "Search is" }] },
+              { type: "paragraph", content: [{ type: "text", text: "too slow." }] },
+            ],
+          },
         }),
         issue("ABC-3", "2026-10-02T10:00:00.000+0000"),
       ];
@@ -207,6 +216,8 @@ describe("jiraIssueRoutes", () => {
       status: "In Progress",
       author: "Kari",
       assignee: "Ada",
+      labels: ["backend", "perf"],
+      excerpt: "Search is too slow.",
       updatedAt: "2026-10-03T10:00:00.000Z",
       repoId: "r1",
       connectionId: "c2",
@@ -216,6 +227,8 @@ describe("jiraIssueRoutes", () => {
       status: null,
       author: null,
       assignee: null,
+      labels: [],
+      excerpt: "",
     });
     const url = new URL(String(fetchImpl.mock.calls[0]![0]));
     expect(url.host).toBe("acme.atlassian.net");

@@ -553,6 +553,7 @@ export function exploreSystemPrompt(referenceRepos: readonly ReferenceRepoPrompt
     "## Actions contract",
     "",
     "Each message starts with a fresh `Blackwall state` block listing the repos in scope (the first is home) and, per repo, its tasks and backlog items. Its `Scope` section is the only source of repo ids.",
+    "The block may also hold an `Issues` section with open GitHub and Jira issues per repo (possibly not all of them), and an `Attached issue` with one issue's full details: the attached issue is what the user wants to focus on.",
     "Reply with one JSON object: `reply` is your markdown answer, `actions` lists actions you propose. Nothing happens until the user applies one.",
     "",
     `- \`create-task\` \`{ title, description, repoId?, referenceRepoIds? }\`: when the exploration turns into work, add a task to the backlog of \`repoId\`, a repo from \`Scope\` (home when left out). \`referenceRepoIds\` lists other scope repos the task needs to read. A title of at most ${MAX_TITLE_CHARS} characters; a description an engineer could plan from.`,
@@ -562,7 +563,17 @@ export function exploreSystemPrompt(referenceRepos: readonly ReferenceRepoPrompt
   ].join("\n");
 }
 
-/** A repo in scope of an exploration, with its tasks and backlog. */
+/** An open issue of a repo in an exploration's scope. */
+export interface ExploreStateIssue {
+  /** `#123` for GitHub, `ABC-12` for Jira. */
+  key: string;
+  title: string;
+  labels: readonly string[];
+  /** The description's opening as plain text. */
+  excerpt: string;
+}
+
+/** A repo in scope of an exploration, with its tasks, backlog and open issues. */
 export interface ExploreStateRepo {
   id: string;
   name: string;
@@ -570,23 +581,103 @@ export interface ExploreStateRepo {
   host: string | null;
   tasks: readonly ChatStateTask[];
   backlog: readonly ChatStateBacklogItem[];
+  /** Open issues, newest first; none when unknown. */
+  issues?: readonly ExploreStateIssue[];
+}
+
+/** The issue pinned to an exploration; `context` is its Inform markdown, null when unreadable. */
+export interface ExploreAttachedIssue {
+  key: string;
+  title: string;
+  context: string | null;
+}
+
+/** Most issues listed per repo in an exploration's state block. */
+export const EXPLORE_ISSUES_PER_REPO = 25;
+/** Character budget of the `Issues` section, split evenly across repos with issues. */
+export const EXPLORE_ISSUES_MAX_CHARS = 6000;
+/** Longest attached issue context an exploration's state block carries. */
+export const EXPLORE_ATTACHED_ISSUE_CHARS = 8000;
+
+function issueLine(i: ExploreStateIssue): string {
+  return [
+    `- \`${i.key}\` ${i.title}`,
+    ...(i.labels.length > 0 ? [`labels ${i.labels.join(", ")}`] : []),
+    ...(i.excerpt.trim() ? [excerpt(i.excerpt)] : []),
+  ].join(" · ");
+}
+
+/**
+ * The `Issues` section: per repo with issues, its newest issues that fit
+ * {@link EXPLORE_ISSUES_PER_REPO} and an even share of
+ * {@link EXPLORE_ISSUES_MAX_CHARS}; nothing when no repo has issues.
+ */
+function issuesSection(repos: readonly ExploreStateRepo[]): string[] {
+  const listed = repos.filter((r) => (r.issues?.length ?? 0) > 0);
+  if (listed.length === 0) return [];
+  const budget = Math.floor(EXPLORE_ISSUES_MAX_CHARS / listed.length);
+  return [
+    "### Issues",
+    "",
+    ...listed.flatMap((r) => {
+      const issues = r.issues ?? [];
+      const lines: string[] = [];
+      let used = 0;
+      for (const issue of issues.slice(0, EXPLORE_ISSUES_PER_REPO)) {
+        const line = issueLine(issue);
+        if (used + line.length + 1 > budget) break;
+        lines.push(line);
+        used += line.length + 1;
+      }
+      const dropped = issues.length - lines.length;
+      return [
+        `${r.name}:`,
+        "",
+        ...lines,
+        ...(dropped > 0 ? [`(${dropped} more not listed)`] : []),
+        "",
+      ];
+    }),
+  ];
+}
+
+function attachedIssueSection(issue: ExploreAttachedIssue): string[] {
+  const context = issue.context?.trim();
+  if (!context) {
+    return [
+      "### Attached issue",
+      "",
+      `${issue.key} · ${issue.title} (details could not be read)`,
+      "",
+    ];
+  }
+  const body =
+    context.length > EXPLORE_ATTACHED_ISSUE_CHARS
+      ? `${context.slice(0, EXPLORE_ATTACHED_ISSUE_CHARS - 1)}…`
+      : context;
+  return ["### Attached issue", "", body, ""];
 }
 
 /**
  * One exploration message's prompt: a `Blackwall state` block with a `Scope`
  * section (the first repo is home), each repo's unarchived tasks and backlog
- * under its name, the home repo's relevant memories, the earlier conversation
- * on a fresh CLI session, then the user's text.
+ * under its name, an `Issues` section with each repo's open issues (see
+ * {@link EXPLORE_ISSUES_MAX_CHARS}), the `attachedIssue` in full, the home
+ * repo's relevant memories, the earlier conversation on a fresh CLI session,
+ * then the user's text.
  */
 export function exploreStatePrompt({
   repos,
   text,
+  attachedIssue,
   history = [],
   memories = [],
 }: {
   /** The live repos in scope, home first. */
   repos: readonly ExploreStateRepo[];
   text: string;
+  /** The issue pinned to the exploration. */
+  attachedIssue?: ExploreAttachedIssue;
   history?: readonly ChatHistoryEntry[];
   /** What blackwall remembers about the home repo that bears on this message. */
   memories?: readonly PromptMemory[];
@@ -617,6 +708,8 @@ export function exploreStatePrompt({
         "",
       ];
     }),
+    ...issuesSection(repos),
+    ...(attachedIssue ? attachedIssueSection(attachedIssue) : []),
     ...(remembered ? [remembered, ""] : []),
     ...historySection(history),
     "## Message",

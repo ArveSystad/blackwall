@@ -1776,6 +1776,8 @@ describe("repo issues route", () => {
       author: "kari",
       updatedAt: "2026-10-03T10:00:00.000Z",
       assignees: ["ola"],
+      labels: [],
+      excerpt: "",
       repoId: "r1",
       connectionId: "c2",
     });

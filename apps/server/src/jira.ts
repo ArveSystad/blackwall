@@ -7,6 +7,7 @@ import {
   type RepoService,
 } from "@blackwall/core";
 import {
+  adfToMarkdown,
   createJiraClient,
   informFromJira,
   type Fetch,
@@ -14,6 +15,7 @@ import {
 } from "@blackwall/integrations";
 import {
   JIRA_EMAIL_META,
+  issueExcerpt,
   type Repo,
   type RepoJiraIssue,
   type RepoJiraIssues,
@@ -62,6 +64,20 @@ export function createJiraOrigin({ connections, fetch: fetchImpl }: JiraOriginOp
   const jiraOrigin = (task: Task): JiraOrigin | undefined =>
     task.origin.kind === "jira-issue" ? task.origin : undefined;
 
+  /** The issue as Inform markdown; with a worktree path its attachments are downloaded there. */
+  async function issueContext(
+    origin: JiraOrigin,
+    signal?: AbortSignal,
+    worktreePath?: string | null,
+  ): Promise<string> {
+    const result = await informFromJira(await credentials(origin), origin.key, {
+      ...(signal ? { signal } : {}),
+      ...(worktreePath ? { worktreePath } : {}),
+      ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    });
+    return result.markdown;
+  }
+
   return {
     /** `feature/<key>-<slug>`, or `fix/…` for a Bug, from the issue's summary and type. */
     async branchFor(task: Task): Promise<string | undefined> {
@@ -87,13 +103,11 @@ export function createJiraOrigin({ connections, fetch: fetchImpl }: JiraOriginOp
     originContext: (async (task, signal) => {
       const origin = jiraOrigin(task);
       if (!origin) return undefined;
-      const result = await informFromJira(await credentials(origin), origin.key, {
-        signal,
-        ...(task.worktreePath ? { worktreePath: task.worktreePath } : {}),
-        ...(fetchImpl ? { fetch: fetchImpl } : {}),
-      });
-      return result.markdown;
+      return issueContext(origin, signal, task.worktreePath);
     }) satisfies OriginContextProvider,
+
+    /** The issue as Inform markdown, without downloading its attachments (Discover). */
+    issueContext: (origin: JiraOrigin, signal?: AbortSignal) => issueContext(origin, signal),
 
     /** The issue's web link, when its Jira site is known without asking the keychain. */
     issueUrl(task: Task): string | undefined {
@@ -147,7 +161,7 @@ export function createJiraIssueSource({ connections, fetch: fetchImpl }: JiraIss
      * when the repo has no project or no Jira connection has a token; several
      * such connections, or a site failure, are listed in `errors`, never thrown.
      */
-    async listRepoJiraIssues(repo: Repo): Promise<RepoJiraIssues> {
+    async listRepoJiraIssues(repo: Repo, signal?: AbortSignal): Promise<RepoJiraIssues> {
       const none: RepoJiraIssues = { issues: [], errors: [] };
       if (!repo.jiraProject) return none;
       const jira = connections.list().filter((c) => c.kind === "jira" && c.hasToken);
@@ -164,7 +178,10 @@ export function createJiraIssueSource({ connections, fetch: fetchImpl }: JiraIss
           await jiraCredentialsFor(connections, connection.id),
           fetchImpl,
         );
-        const rows = await client.searchIssues(backlogJql(repo.jiraProject));
+        const rows = await client.searchIssues(
+          backlogJql(repo.jiraProject),
+          signal ? { signal } : {},
+        );
         const issues = rows
           .map((issue): RepoJiraIssue => ({
             host,
@@ -175,6 +192,8 @@ export function createJiraIssueSource({ connections, fetch: fetchImpl }: JiraIss
             status: issue.fields.status?.name ?? null,
             author: issue.fields.reporter?.displayName ?? null,
             assignee: issue.fields.assignee?.displayName ?? null,
+            labels: issue.fields.labels ?? [],
+            excerpt: issueExcerpt(adfToMarkdown(issue.fields.description)),
             updatedAt: new Date(issue.fields.updated ?? 0),
             repoId: repo.id,
             connectionId: connection.id,

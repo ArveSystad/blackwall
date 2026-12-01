@@ -457,7 +457,12 @@ repos in conversation, with diagrams.
   leaving it saves a changed title, Escape puts the saved one back, and an empty title reverts.
   Below it the **scope**: chips with home first (tagged `home`) and "Edit scope", a multi-select of
   repos. The last repo is locked ("An exploration needs at least one repo"); unticking home makes
-  the next picked repo home. Then "Clear" and "Delete" (asks first).
+  the next picked repo home. Then "Clear", "Attach issue" and "Delete" (asks first).
+- **Issues**: every turn sees the open GitHub issues and the Jira issues (unassigned or yours) of
+  the scope repos, silently skipping repos without a token or project. "Attach issue" opens a
+  filterable dialog of those issues grouped by repo; picking one pins it, and its description and
+  comments go into every turn. The pinned issue shows under the scope as an `Issue` chip (key and
+  title, linking to it) with a remove ×. The busy line reads "Reading issues" while they load.
 - **Start state** (no exploration open): the same header with a static "New exploration" heading
   and the scope (it starts on Work's selected repo when usable, else empty), then "What do you
   want to explore?" ("Ask about code, architecture or issues across the repos in scope. Ask for a

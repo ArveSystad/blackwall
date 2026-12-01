@@ -92,6 +92,9 @@ export interface JiraSearchIssueJson {
     assignee?: JiraUserJson | null;
     reporter?: JiraUserJson | null;
     updated?: string;
+    labels?: string[];
+    /** ADF on API v3; plain text on older sites. */
+    description?: AdfNode | string | null;
   };
 }
 
@@ -220,7 +223,8 @@ export function createJiraClient(credentials: JiraCredentials, fetchImpl: Fetch 
 
     /**
      * The first page (at most `maxResults`, default 100) of issues matching
-     * the JQL, with summary, type, status, assignee, reporter and update time.
+     * the JQL, with summary, type, status, assignee, reporter, update time,
+     * labels and description.
      */
     async searchIssues(
       jql: string,
@@ -228,7 +232,7 @@ export function createJiraClient(credentials: JiraCredentials, fetchImpl: Fetch 
     ): Promise<JiraSearchIssueJson[]> {
       const query = new URLSearchParams({
         jql,
-        fields: "summary,issuetype,status,assignee,reporter,updated",
+        fields: "summary,issuetype,status,assignee,reporter,updated,labels,description",
         maxResults: String(options.maxResults ?? SEARCH_PAGE),
       });
       const page = await json<{ issues?: JiraSearchIssueJson[] }>(

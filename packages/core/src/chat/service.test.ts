@@ -5,6 +5,8 @@ import {
   DEFAULT_EXPLORATION_TITLE,
   MAX_TITLE_CHARS,
   type ChatState,
+  type ExplorationIssue,
+  type Repo,
   type ServerEvent,
 } from "@blackwall/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +19,7 @@ import type {
   AgentRunOptions,
 } from "../agents/adapters/types.js";
 import { emptyUsage } from "../agents/adapters/types.js";
+import type { ExploreStateIssue } from "../agents/prompts.js";
 import { createRepositories, type Repositories } from "../db/repositories.js";
 import { TaskNotFoundError } from "../pipeline/engine.js";
 import { createFakeAdapter, type FakeAdapter, type FakeScript } from "../pipeline/fake-adapter.js";
@@ -28,10 +31,12 @@ import {
   ChatBusyError,
   ChatMessageNotFoundError,
   createChatService,
+  ISSUE_FETCH_TIMEOUT_MS,
   explorationTitleFrom,
   repoChatScope,
   type ChatScope,
   type ChatService,
+  type ChatServiceOptions,
 } from "./service.js";
 
 let opened: OpenedDatabase;
@@ -64,6 +69,8 @@ function createService({
   historyLimit?: number;
   cli?: AgentAdapter;
   memories?: Pick<Repositories["memories"], "relevant">;
+  scopeIssues?: ChatServiceOptions["scopeIssues"];
+  attachedIssueContext?: ChatServiceOptions["attachedIssueContext"];
 } = {}): ChatService {
   return createChatService({
     adapters: { claude: cli, copilot: cli },
@@ -1173,6 +1180,132 @@ describe("exploration chats", () => {
     for (let i = 0; i < 5; i++) await tick();
     expect(r.explorations.get(row.id)!.unread).toBe(false);
     expect(r.explorationMessages.list(row.id)).toEqual([]);
+  });
+
+  describe("issues", () => {
+    const issue = (key: string, title: string): ExploreStateIssue => ({
+      key,
+      title,
+      labels: ["bug"],
+      excerpt: `About ${title}`,
+    });
+    const attached: ExplorationIssue = {
+      kind: "jira-issue",
+      key: "ABC-7",
+      connectionId: null,
+      title: "Retry queue",
+      url: "https://acme.atlassian.net/browse/ABC-7",
+    };
+    const never = <T>(): Promise<T> => new Promise<T>(() => undefined);
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("lists each scope repo's issues and the attached issue's context", async () => {
+      const scopeIssues = vi.fn((repo: Repo) =>
+        Promise.resolve(
+          repo.id === repoId ? [issue("#12", "Login fails")] : [issue("OT-1", "Other")],
+        ),
+      );
+      const attachedIssueContext = vi.fn(() => Promise.resolve("# ABC-7\n\nFull details here"));
+      chat = createService({ scopeIssues, attachedIssueContext });
+      const { row, scope } = explore([repoId, otherRepoId]);
+      r.explorations.update(row.id, { issue: attached });
+      chat.send(scope, "Which issues?");
+      const state = await idleScope(scope);
+      expect(state.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+      expect(scopeIssues.mock.calls.map(([repo]) => repo.id)).toEqual([repoId, otherRepoId]);
+      expect(attachedIssueContext).toHaveBeenCalledWith(attached, expect.any(AbortSignal));
+      const prompt = adapter.calls[0]!.options.prompt;
+      expect(prompt).toContain("### Issues");
+      expect(prompt).toContain("app:\n\n- `#12` Login fails · labels bug · About Login fails");
+      expect(prompt).toContain("other:\n\n- `OT-1` Other");
+      expect(prompt).toContain("### Attached issue\n\n# ABC-7\n\nFull details here");
+    });
+
+    it("answers without issues when a port fails", async () => {
+      chat = createService({
+        scopeIssues: () => Promise.reject(new Error("no token")),
+        attachedIssueContext: () => Promise.reject(new Error("gone")),
+      });
+      const { row, scope } = explore([repoId]);
+      r.explorations.update(row.id, { issue: attached });
+      chat.send(scope, "Hi");
+      const state = await idleScope(scope);
+      expect(state.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+      const prompt = adapter.calls[0]!.options.prompt;
+      expect(prompt).not.toContain("### Issues");
+      expect(prompt).toContain("ABC-7 · Retry queue (details could not be read)");
+    });
+
+    it("answers without issues when a port never answers", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      chat = createService({ scopeIssues: () => never() });
+      const { scope } = explore([repoId]);
+      chat.send(scope, "Hi");
+      await tick();
+      expect(chat.get(scope).activity).toBe("Reading issues");
+      expect(adapter.calls).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(ISSUE_FETCH_TIMEOUT_MS);
+      vi.useRealTimers();
+      const state = await idleScope(scope);
+      expect(state.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+      expect(adapter.calls[0]!.options.prompt).not.toContain("### Issues");
+    });
+
+    it("never reads issues for repo and task chats", async () => {
+      const scopeIssues = vi.fn(() => Promise.resolve([issue("#1", "One")]));
+      const attachedIssueContext = vi.fn(() => Promise.resolve("ctx"));
+      chat = createService({ scopeIssues, attachedIssueContext });
+      chat.send(repoChatScope(repoId), "Hi");
+      await idle();
+      const task = addTask("Fix login", repoId);
+      chat.send(repoChatScope(repoId, task.id), "Hi");
+      await idle(repoId, task.id);
+      expect(scopeIssues).not.toHaveBeenCalled();
+      expect(attachedIssueContext).not.toHaveBeenCalled();
+      expect(adapter.calls[0]!.options.prompt).not.toContain("### Issues");
+    });
+
+    it("/clear while reading issues never starts the CLI, and the next message answers", async () => {
+      const signals: AbortSignal[] = [];
+      let hang = true;
+      chat = createService({
+        scopeIssues: (_repo, signal) => {
+          signals.push(signal);
+          return hang ? never() : Promise.resolve([issue("#3", "Fresh")]);
+        },
+      });
+      const { row, scope } = explore([repoId]);
+      chat.send(scope, "Long");
+      await tick();
+      chat.send(scope, "/clear");
+      for (let i = 0; i < 5; i++) await tick();
+      expect(signals[0]!.aborted).toBe(true);
+      expect(adapter.calls).toHaveLength(0);
+      expect(chat.get(scope)).toMatchObject({ busy: false, messages: [], activity: null });
+      expect(r.explorationMessages.list(row.id)).toEqual([]);
+
+      hang = false;
+      chat.send(scope, "Again");
+      const state = await idleScope(scope);
+      expect(state.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+      expect(adapter.calls).toHaveLength(1);
+      expect(adapter.calls[0]!.options.prompt).toContain("- `#3` Fresh");
+    });
+
+    it("forgetExploration while reading issues resolves at once without starting the CLI", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      chat = createService({ scopeIssues: () => never() });
+      const { row, scope } = explore([repoId]);
+      chat.send(scope, "Long");
+      await Promise.resolve();
+      await chat.forgetExploration(row.id);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(adapter.calls).toHaveLength(0);
+      expect(chat.isBusy(scope)).toBe(false);
+    });
   });
 
   it("never marks an exploration unread from a repo or task chat", async () => {

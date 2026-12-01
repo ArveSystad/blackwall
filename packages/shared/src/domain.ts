@@ -2250,10 +2250,23 @@ export const assignedIssuesSchema = z.object({
 });
 export type AssignedIssues = z.infer<typeof assignedIssuesSchema>;
 
+/** Longest issue description excerpt carried on a listed issue row. */
+export const ISSUE_EXCERPT_CHARS = 300;
+
+/** An issue description's opening, whitespace collapsed, cut to `max` chars with `…`. */
+export function issueExcerpt(text: string | null | undefined, max = ISSUE_EXCERPT_CHARS): string {
+  const flat = (text ?? "").replace(/\s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
+}
+
 /** An open issue in a repo's GitHub/GHE repository, whoever it is assigned to. */
 export const repoIssueSchema = assignedIssueSchema.extend({
   /** Logins of the issue's assignees; empty when unassigned. */
   assignees: z.string().array(),
+  /** Label names. */
+  labels: z.string().array(),
+  /** The description's opening as plain text, at most `ISSUE_EXCERPT_CHARS`. */
+  excerpt: z.string(),
 });
 export type RepoIssue = z.infer<typeof repoIssueSchema>;
 
@@ -2283,6 +2296,10 @@ export const repoJiraIssueSchema = z.object({
   author: z.string().nullable(),
   /** Assignee's display name; null when unassigned. */
   assignee: z.string().nullable(),
+  /** Label names. */
+  labels: z.string().array(),
+  /** The description's opening as plain text, at most `ISSUE_EXCERPT_CHARS`. */
+  excerpt: z.string(),
   updatedAt: timestamp,
   repoId: id,
   /** The Jira connection the issue was listed through. */
@@ -3112,6 +3129,16 @@ const explorationTitle = name.max(MAX_TITLE_CHARS);
 const explorationRepoIds = z.array(id).min(1);
 
 /**
+ * An issue pinned to an exploration: its full details go into every turn.
+ * Shaped like the issue task origins, plus the title for the header chip.
+ */
+export const explorationIssueSchema = z.discriminatedUnion("kind", [
+  githubIssueOriginSchema.extend({ title: z.string() }),
+  jiraIssueOriginSchema.extend({ title: z.string(), url: z.url() }),
+]);
+export type ExplorationIssue = z.infer<typeof explorationIssueSchema>;
+
+/**
  * A Discover conversation about a set of repos, kept for later. `busy` is
  * live (the chat answers); `unread` is set when a reply or error lands and
  * cleared when the user opens it.
@@ -3120,6 +3147,8 @@ export const explorationSchema = z.object({
   id,
   title: explorationTitle,
   repoIds: explorationRepoIds,
+  /** The attached issue; null when none. */
+  issue: explorationIssueSchema.nullable(),
   busy: z.boolean(),
   unread: z.boolean(),
   createdAt: timestamp,
@@ -3139,6 +3168,8 @@ export type NewExplorationInput = z.infer<typeof newExplorationInputSchema>;
 export const explorationPatchSchema = z.object({
   title: explorationTitle.optional(),
   repoIds: explorationRepoIds.optional(),
+  /** Attach an issue; null detaches it. */
+  issue: explorationIssueSchema.nullable().optional(),
 });
 export type ExplorationPatch = z.infer<typeof explorationPatchSchema>;
 
