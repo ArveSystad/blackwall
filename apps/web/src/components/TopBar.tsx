@@ -38,7 +38,8 @@ const ACTIVE_ICON =
   "shrink-0 data-[status=active]:bg-muted data-[status=active]:text-foreground-strong data-[status=active]:[--bw-chamfer-line:var(--border-strong)]";
 
 /**
- * Global top bar: wordmark, the repo to work in with its backlog status, and app-wide buttons.
+ * Global top bar: wordmark with the Work | Discover switch beneath it, the repo to work in with
+ * its backlog status, and app-wide buttons.
  * Each repo in the picker shows how many items wait in its backlog; the status line tells how many
  * of the selected repo's tasks run and whether auto-start is on.
  */
@@ -71,13 +72,11 @@ export function TopBar() {
   return (
     <header
       aria-label="Top bar"
-      className="flex h-11 flex-none items-center border-b border-border bg-sidebar text-body"
+      className="flex flex-none items-stretch border-b border-border bg-sidebar text-body"
     >
-      {/* As wide as the inbox column, so the wordmark sits where it would over the inbox. */}
-      <div className="flex h-full w-[352px] shrink-0 items-center pl-3.5">
+      {/* As wide as the inbox column, so the wordmark and mode switch sit over the inbox. */}
+      <div className="flex w-[352px] shrink-0 flex-col justify-center gap-2.5 py-2.5 pr-3.5 pl-3.5">
         <WordmarkLink />
-      </div>
-      <div className="flex shrink-0 items-center pl-5">
         <ModeSwitch />
       </div>
       {/* Discover has its own scope per exploration; the Work repo picker steps aside. */}
@@ -85,7 +84,7 @@ export function TopBar() {
         role="region"
         aria-label="Repo context"
         hidden={discover}
-        className="flex min-w-0 flex-1 items-center gap-3 pl-5"
+        className="flex min-w-0 flex-1 items-center gap-3 self-center pl-5"
       >
         <span className="label text-foreground">Repo</span>
         <SelectMenu value={repo?.id ?? NO_REPO} onValueChange={pick}>
@@ -143,7 +142,7 @@ export function TopBar() {
         )}
       </div>
       {discover && <div className="flex-1" />}
-      <div className="flex min-w-0 items-center gap-2 pr-3 pl-3">
+      <div className="flex min-w-0 items-center gap-2 self-center pr-3 pl-3">
         {/* At the widest the quota chip clips, never the buttons. */}
         <div className="flex min-w-0 items-center gap-2 overflow-hidden">
           <QuotaChip />
@@ -190,7 +189,7 @@ function WordmarkLink() {
       to="/"
       aria-label="blackwall inbox"
       activeOptions={{ exact: true }}
-      className="flex shrink-0 items-center no-underline hover:no-underline"
+      className="flex shrink-0 items-center self-start no-underline hover:no-underline"
     >
       <Wordmark />
     </Link>

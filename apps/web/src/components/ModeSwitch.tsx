@@ -15,7 +15,7 @@ import { cn } from "../lib/utils";
 import { explorationsQuery, tasksQuery } from "../query";
 
 const ITEM =
-  "bw-chamfer bw-chamfer-seg bw-chamfer-focus inline-flex h-[26px] items-center gap-1.5 px-2.5 text-meta font-medium text-muted-foreground no-underline [--bw-chamfer-line:transparent] [--bw-cut:7px] hover:no-underline hover:text-foreground focus-visible:outline-none aria-[current=page]:bg-seg-on aria-[current=page]:text-foreground-strong aria-[current=page]:[--bw-chamfer-line:var(--seg-on-ring)]";
+  "bw-chamfer bw-chamfer-seg bw-chamfer-focus inline-flex h-8 flex-1 items-center justify-center gap-2 px-3 text-body font-semibold text-muted-foreground no-underline [--bw-chamfer-line:transparent] [--bw-cut:8px] hover:no-underline hover:text-foreground focus-visible:outline-none aria-[current=page]:bg-primary/15 aria-[current=page]:text-foreground-strong aria-[current=page]:[--bw-chamfer-line:var(--primary)]";
 
 /** The pink needs-you dot, as task status badges blink it. */
 const NEEDS_DOT = "size-1.5 flex-none rounded-full bg-needs animate-blink-needs";
@@ -23,7 +23,7 @@ const NEEDS_DOT = "size-1.5 flex-none rounded-full bg-needs animate-blink-needs"
 const WORKING_DOT = "size-1.5 flex-none rounded-full bg-running animate-pulse-running";
 
 /**
- * The Work | Discover switch beside the wordmark. Both links keep the Work path underneath, so
+ * The Work | Discover switch beneath the wordmark. Both links keep the Work path underneath, so
  * each mode comes back exactly as it was left, and Back steps between them. Work shows a pink dot
  * when tasks need the user; Discover a pulsing dot while an exploration answers, else a pink dot
  * for a reply not looked at yet. A polite live region names the mode after each switch.
@@ -47,11 +47,14 @@ export function ModeSwitch() {
   return (
     <nav
       aria-label="Mode"
-      className="bw-chamfer inline-flex shrink-0 gap-0.5 bg-muted p-0.5 [--bw-chamfer-line:var(--border)]"
+      className="bw-chamfer flex w-full gap-1 bg-muted p-1 [--bw-chamfer-line:var(--border-strong)]"
     >
+      {/* Exact: otherwise TanStack marks Work active in Discover (its search is a partial match)
+          and overrides the aria-current set here. */}
       <Link
         to="."
         search={(prev: object) => workSearch(prev)}
+        activeOptions={{ exact: true }}
         aria-current={discover ? undefined : "page"}
         className={ITEM}
       >
@@ -66,6 +69,7 @@ export function ModeSwitch() {
       <Link
         to="."
         search={(prev: object) => discoverSearch(prev, getLastExploration())}
+        activeOptions={{ exact: true }}
         aria-current={discover ? "page" : undefined}
         className={ITEM}
       >
