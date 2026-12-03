@@ -72,13 +72,17 @@ describe("afterStage (work)", () => {
   });
 
   it("loops on blocking findings and escalates after the round cap", () => {
-    expect(afterStage("aggregate", { blocking: 0 }, work)).toMatchObject({ stage: "summarize" });
-    expect(afterStage("aggregate", { blocking: 1 }, { ...work, round: 1 })).toEqual({
+    expect(afterStage("aggregate", { blocking: 0, undecided: 0 }, work)).toMatchObject({
+      stage: "summarize",
+    });
+    expect(afterStage("aggregate", { blocking: 1, undecided: 0 }, { ...work, round: 1 })).toEqual({
       kind: "stage",
       stage: "implement",
       round: 2,
     });
-    expect(afterStage("aggregate", { blocking: 1 }, { ...work, round: MAX_FIX_ROUNDS })).toEqual({
+    expect(
+      afterStage("aggregate", { blocking: 1, undecided: 0 }, { ...work, round: MAX_FIX_ROUNDS }),
+    ).toEqual({
       kind: "gate",
       gate: "escalation",
     });
@@ -87,11 +91,38 @@ describe("afterStage (work)", () => {
 
   it("pauses for triage before each fix round in pause mode", () => {
     const paused = { ...work, triageMode: "pause" as const };
-    expect(afterStage("aggregate", { blocking: 2 }, paused)).toEqual({
+    expect(afterStage("aggregate", { blocking: 2, undecided: 0 }, paused)).toEqual({
       kind: "gate",
       gate: "triage",
     });
-    expect(afterStage("aggregate", { blocking: 0 }, paused)).toMatchObject({ stage: "summarize" });
+    expect(afterStage("aggregate", { blocking: 0, undecided: 0 }, paused)).toMatchObject({
+      stage: "summarize",
+    });
+  });
+
+  it("stops at triage while Medium findings need a decision", () => {
+    expect(afterStage("aggregate", { blocking: 0, undecided: 2 }, work)).toEqual({
+      kind: "gate",
+      gate: "triage",
+    });
+    expect(
+      afterStage("aggregate", { blocking: 0, undecided: 1 }, { ...work, round: MAX_FIX_ROUNDS }),
+    ).toEqual({ kind: "gate", gate: "triage" });
+    // Blockers keep the loop as before, whatever else is undecided.
+    expect(afterStage("aggregate", { blocking: 1, undecided: 3 }, work)).toEqual({
+      kind: "stage",
+      stage: "implement",
+      round: 1,
+    });
+    // Once decided: nothing to fix goes on to the summary, a force-fix gets a round.
+    expect(afterGate("triage", "approve", { ...work, blocking: 0 })).toMatchObject({
+      stage: "summarize",
+    });
+    expect(afterGate("triage", "approve", { ...work, round: 2, blocking: 1 })).toEqual({
+      kind: "stage",
+      stage: "implement",
+      round: 3,
+    });
   });
 });
 
@@ -99,7 +130,7 @@ describe("afterStage (review PR)", () => {
   it("skips planning and implementation and ends in triage", () => {
     expect(afterStage("inform", undefined, review)).toMatchObject({ stage: "code-review" });
     expect(afterStage("code-review", undefined, review)).toMatchObject({ stage: "aggregate" });
-    expect(afterStage("aggregate", { blocking: 3 }, review)).toEqual({
+    expect(afterStage("aggregate", { blocking: 3, undecided: 0 }, review)).toEqual({
       kind: "gate",
       gate: "triage",
     });

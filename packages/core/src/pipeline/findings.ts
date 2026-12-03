@@ -1,4 +1,10 @@
-import { SEVERITIES, isGatingSeverity, type Finding, type Severity } from "@blackwall/shared";
+import {
+  SEVERITIES,
+  isGatingSeverity,
+  needsDecision,
+  type Finding,
+  type Severity,
+} from "@blackwall/shared";
 import type { FindingPatch } from "../db/repositories.js";
 
 /**
@@ -10,6 +16,22 @@ export function blockingFindings(findings: readonly Finding[]): Finding[] {
   return findings.filter(
     (f) => f.status === "force-fix" || (f.status === "open" && isGatingSeverity(f.severity)),
   );
+}
+
+/**
+ * Findings that still need a fix-or-ignore decision (see `needsDecision`):
+ * open Critical, High and Medium ones from any round.
+ */
+export function undecidedFindings(findings: readonly Finding[]): Finding[] {
+  return findings.filter(needsDecision);
+}
+
+/**
+ * Open Medium findings from any round: the ones triage asks about once no
+ * blocker is left, and an autonomous task's agent decides in Aggregate.
+ */
+export function undecidedMedium(findings: readonly Finding[]): Finding[] {
+  return findings.filter((f) => f.status === "open" && f.severity === "medium");
 }
 
 /** Statuses an earlier finding can have and still absorb a re-reported duplicate. */

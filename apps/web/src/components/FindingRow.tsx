@@ -88,7 +88,8 @@ function Triage({
  * One review finding (`.frow`); expands to why (markdown, diagrams included)
  * beside the code it points at when there is an `excerpt`, the suggested fix
  * below them at full width, and Force fix / Force ignore when `onOverride` is
- * given, plus Delete when `onDelete` is given.
+ * given, plus Delete when `onDelete` is given. A finding that `needsDecision`
+ * before the task can move on carries the needs accent.
  */
 export function FindingRow({
   finding,
@@ -101,6 +102,7 @@ export function FindingRow({
   onToggle,
   onOverride,
   onDelete,
+  needsDecision = false,
 }: {
   finding: Finding;
   reviewer: Agent | undefined;
@@ -117,6 +119,8 @@ export function FindingRow({
   onOverride?: ((status: FindingOverride) => void) | undefined;
   /** Deletes the finding so it is not posted; only where deleting is allowed. */
   onDelete?: (() => void) | undefined;
+  /** The user must force fix or ignore it before the task moves on. */
+  needsDecision?: boolean;
 }) {
   const gating = isGatingSeverity(finding.severity);
   const settled = finding.status === "force-ignore" || finding.status === "fixed";
@@ -131,6 +135,7 @@ export function FindingRow({
         className={cn(
           FINDING_GRID,
           "h-10 border-b border-border hover:bg-card",
+          needsDecision && "bg-needs-wash shadow-[inset_2px_0_0_var(--magenta)]",
           expanded && "bg-card shadow-[inset_2px_0_0_var(--cyan)]",
         )}
       >

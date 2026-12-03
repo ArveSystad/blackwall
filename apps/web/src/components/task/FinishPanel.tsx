@@ -31,6 +31,7 @@ import {
   initialTicks,
   isReviewTriage,
   toggleTick,
+  undecidedFindings,
 } from "../../task-view";
 import { CiBadge } from "../CiBadge";
 import { CiChecksList } from "../CiChecksList";
@@ -345,11 +346,14 @@ export function Outbound({
   action,
   loadPicks,
   onPicksChange,
+  undecided = 0,
 }: {
   task: Task;
   plan: DeliveryPlan;
   findings: readonly Finding[];
   action: TaskAction;
+  /** Findings still waiting on the user's decision; confirming waits for them. */
+  undecided?: number;
   /** The picks before the plan was refetched, to carry over (see `carryPicks`). */
   loadPicks: () => ReviewPicks | undefined;
   onPicksChange: (picks: ReviewPicks) => void;
@@ -394,7 +398,7 @@ export function Outbound({
   const split = isSplitParent(task);
 
   function confirm() {
-    if (busy) return;
+    if (busy || undecided > 0) return;
     void answerGate(
       action,
       task,
@@ -417,11 +421,14 @@ export function Outbound({
     );
   }
 
-  useWindowKeydown((event) => {
-    if (event.key !== "Enter" || !isModKey(event) || isTypingTarget(event.target)) return;
-    event.preventDefault();
-    confirm();
-  }, !busy);
+  useWindowKeydown(
+    (event) => {
+      if (event.key !== "Enter" || !isModKey(event) || isTypingTarget(event.target)) return;
+      event.preventDefault();
+      confirm();
+    },
+    !busy && undecided === 0,
+  );
 
   function toggle(kind: DeliveryTarget, on: boolean) {
     setTicked((current) =>
@@ -534,7 +541,10 @@ export function Outbound({
         <Button
           variant="needs"
           className="h-9 justify-center text-body"
-          disabled={busy}
+          disabled={busy || undecided > 0}
+          title={
+            undecided > 0 ? "Force fix or ignore each open finding before finishing" : undefined
+          }
           onClick={confirm}
         >
           {busy && <SpinnerIcon size="sm" className="animate-spin" />}
@@ -747,12 +757,20 @@ export function FinishPanel({
   task,
   data,
   action,
+  onOpenFindings,
 }: {
   task: Task;
   data: TaskData;
   action: TaskAction;
+  /** Switches to the Findings tab, where undecided findings are decided. */
+  onOpenFindings?: () => void;
 }) {
   const atGate = task.status === "needs-you" && (task.gate === "finish" || isReviewTriage(task));
+  // A work task finishes only once every Medium-or-worse finding is decided.
+  const undecided =
+    atGate && task.mode !== "review"
+      ? undecidedFindings(task.gate, data.visibleFindings).length
+      : 0;
   const plan = useQuery({ ...taskDeliveryQuery(task.id), enabled: atGate });
   const resolving =
     data.deliveryStep?.status === "running" ? data.deliveryConflicts.at(-1) : undefined;
@@ -809,6 +827,30 @@ export function FinishPanel({
               </span>
             </p>
           )}
+          {undecided > 0 && (
+            <p
+              role="alert"
+              className="m-0 flex items-start gap-2 border-b border-border px-[18px] py-2.5 text-[12.5px] text-needs"
+            >
+              <WarnIcon size="sm" className="mt-[3px] flex-none" />
+              <span>
+                {undecided} {undecided === 1 ? "finding still needs" : "findings still need"} your
+                decision. Force fix or ignore {undecided === 1 ? "it" : "each one"} in{" "}
+                {onOpenFindings ? (
+                  <button
+                    type="button"
+                    onClick={onOpenFindings}
+                    className="cursor-pointer bg-transparent p-0 font-medium text-needs underline underline-offset-2"
+                  >
+                    Findings
+                  </button>
+                ) : (
+                  "Findings"
+                )}{" "}
+                before finishing.
+              </span>
+            </p>
+          )}
           {task.ci && <CiSection task={task} ci={task.ci} action={action} />}
           {!atGate && delivered && <Delivered url={delivered} task={task} action={action} />}
           {!atGate && reviewed && <Reviewed key={task.id} task={task} action={action} />}
@@ -841,6 +883,7 @@ export function FinishPanel({
               action={action}
               loadPicks={loadPicks}
               onPicksChange={savePicks}
+              undecided={undecided}
             />
           )}
         </aside>

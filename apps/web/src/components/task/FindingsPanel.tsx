@@ -37,15 +37,20 @@ import { SeverityChip } from "../SeverityChip";
  * it points at (cut from `branchDiff`) and the suggested fix, and, in a work
  * task, force fix / force ignore it (F / I on the open row). At review triage, unfixed findings can be deleted (D) so they are
  * not posted. Fixed findings fold into a collapsed list below the open ones.
+ * Findings in `undecided` carry the needs accent: the task waits on the
+ * user's decision on each.
  */
 export function FindingsPanel({
   task,
   findings,
   steps = [],
   branchDiff,
+  undecided = [],
 }: {
   task: Task;
   findings: readonly Finding[];
+  /** Findings the current gate waits on a decision for (see `undecidedFindings`). */
+  undecided?: readonly Finding[];
   /** The latest run's steps, for the CLI each reviewer ran on. */
   steps?: readonly Step[];
   /** The branch's diff, for the code each finding points at; none without a worktree. */
@@ -163,6 +168,7 @@ export function FindingsPanel({
         onToggle={() => setExpanded((id) => (id === finding.id ? null : finding.id))}
         onOverride={overridable ? (status) => void override(finding, status) : undefined}
         onDelete={canDeleteFinding(task, finding) ? () => void remove(finding) : undefined}
+        needsDecision={undecided.some((f) => f.id === finding.id)}
       />
     );
   };
@@ -200,7 +206,9 @@ export function FindingsPanel({
         <span className="flex-1" />
         <span className="inline-flex items-center gap-1.5 text-meta text-muted-foreground">
           <LockIcon size="sm" className="text-magenta" />
-          Critical + High gate the loop
+          {task.mode === "review"
+            ? "Critical + High gate the loop"
+            : "Critical + High gate the loop · Medium needs your decision"}
         </span>
       </div>
       {error && (

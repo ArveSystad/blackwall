@@ -355,7 +355,7 @@ describe("chatActionSummary", () => {
         action({ kind: "message-task", taskId: atTriage.id, message: "M" }),
         atTriage,
       ).label,
-    ).toBe("Start fix round · implementer");
+    ).toBe("Continue · implementer");
   });
 
   it("uses the task's title for stop and resume, and the raw id when it is gone", () => {

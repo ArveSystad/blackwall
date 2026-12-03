@@ -27,8 +27,12 @@ export interface StageResults {
   /** `retryImplement`: a check failed and the implementer gets another go before review. */
   checks: { retryImplement: boolean };
   "code-review": void;
-  /** Findings that gate the loop: open Critical/High ones plus any force-fixed ones. */
-  aggregate: { blocking: number };
+  /**
+   * `blocking`: findings that gate the loop, open Critical/High ones plus any
+   * force-fixed ones. `undecided`: open Critical/High/Medium findings from any
+   * round that still need a fix-or-ignore decision (see `needsDecision`).
+   */
+  aggregate: { blocking: number; undecided: number };
   summarize: void;
 }
 
@@ -73,7 +77,8 @@ export const FIRST_STAGE: Stage = "inform";
  * (grill rounds, pausing at [questions] for answers only a human can give) →
  * [plan approval] → Implement → Checks → Code review → Aggregate, looping back
  * to Implement while blocking findings remain (at most {@link MAX_FIX_ROUNDS}
- * fix rounds, then escalate) → Summarize → [finish]. Review PR: Inform → Code
+ * fix rounds, then escalate), stopping at [triage] while Medium findings no
+ * one has decided on remain → Summarize → [finish]. Review PR: Inform → Code
  * review → Aggregate → [triage] → post, or back to Code review with the
  * user's instruction. A plan split into subtasks leaves the pipeline at
  * [plan approval]: the subtasks start and the task waits for them, then
@@ -121,7 +126,11 @@ export function afterStage<S extends Stage>(
     case "code-review":
       return go("aggregate");
     case "aggregate": {
-      if ((result as StageResults["aggregate"]).blocking === 0) return go("summarize");
+      const { blocking, undecided } = result as StageResults["aggregate"];
+      if (blocking === 0) {
+        // Only Medium findings can be undecided here: each needs the user's call.
+        return undecided > 0 ? { kind: "gate", gate: "triage" } : go("summarize");
+      }
       if (round >= MAX_FIX_ROUNDS) return { kind: "gate", gate: "escalation" };
       if (triageMode === "pause") return { kind: "gate", gate: "triage" };
       return go("implement", round + 1);

@@ -29,6 +29,14 @@ export interface BannerCounts {
   openQuestions: number;
   blocking: number;
   round: number;
+  /** Findings that need a fix-or-ignore decision at the current gate (see `undecidedFindings`). */
+  undecided: number;
+}
+
+/** Why a button waits on the user's decisions on findings; undefined when it does not. */
+function undecidedTitle(undecided: number, what: string): string | undefined {
+  if (undecided === 0) return undefined;
+  return `Force fix or ignore ${undecided === 1 ? "the open finding" : `each of the ${undecided} open findings`} in Findings to ${what}`;
 }
 
 function NeedsActions({
@@ -94,12 +102,18 @@ function NeedsActions({
           )}
           <Button
             variant="needs"
-            disabled={action.pending}
+            disabled={action.pending || counts.undecided > 0}
+            title={undecidedTitle(counts.undecided, "continue")}
             onClick={() =>
-              void answerGate(action, task, { decision: "approve" }, "Start fix round")
+              void answerGate(
+                action,
+                task,
+                { decision: "approve" },
+                counts.blocking > 0 ? "Start fix round" : "Continue to finish",
+              )
             }
           >
-            Start fix round {counts.round + 1}
+            {counts.blocking > 0 ? `Start fix round ${counts.round + 1}` : "Continue to finish"}
           </Button>
         </>
       );
@@ -115,7 +129,8 @@ function NeedsActions({
           </Button>
           <Button
             variant="needs"
-            disabled={action.pending}
+            disabled={action.pending || counts.undecided > 0}
+            title={undecidedTitle(counts.undecided, "accept the code as is")}
             onClick={() => void answerGate(action, task, { decision: "approve" }, "Accept as is")}
           >
             Accept as is

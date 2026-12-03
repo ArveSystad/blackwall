@@ -5,6 +5,7 @@ import {
   isGatingSeverity,
   JIRA_KEY_PATTERN,
   MAX_FOLLOW_UPS,
+  needsDecision,
   ORIGIN_KINDS,
   PR_MODES,
   roleAgentsSchema,
@@ -179,7 +180,12 @@ export interface BannerCopy {
 /** Why a needs-you task waits on the user, and what resolves it; or that it is finishing. */
 export function gateBanner(
   task: Pick<Task, "gate" | "mode" | "delivering">,
-  { openQuestions, blocking, round }: { openQuestions: number; blocking: number; round: number },
+  {
+    openQuestions,
+    blocking,
+    round,
+    undecided = 0,
+  }: { openQuestions: number; blocking: number; round: number; undecided?: number },
 ): BannerCopy {
   if (task.delivering) {
     return {
@@ -207,17 +213,23 @@ export function gateBanner(
             detail:
               "Pick the findings to post as review comments on the pull request, or ask the reviewers to look again below.",
           }
-        : {
-            title:
-              round === 0
-                ? "First review paused for your triage"
-                : `Fix round ${round} paused for your triage`,
-            detail: `${blocking} gating ${blocking === 1 ? "finding" : "findings"}. Force fix or ignore them, then start fix round ${round + 1}.`,
-          };
+        : blocking === 0
+          ? {
+              title: `${undecided} Medium ${undecided === 1 ? "finding needs" : "findings need"} your call`,
+              detail:
+                "Force fix or ignore each one. Ones from earlier rounds may already be fixed. Force-fixed ones get a fix round; otherwise the task moves on to Finish.",
+            }
+          : {
+              title:
+                round === 0
+                  ? "First review paused for your triage"
+                  : `Fix round ${round} paused for your triage`,
+              detail: `${blocking} gating ${blocking === 1 ? "finding" : "findings"}. Force fix or ignore them, then start fix round ${round + 1}.${undecided > 0 ? ` Also decide on ${undecided} Medium ${undecided === 1 ? "finding" : "findings"}.` : ""}`,
+            };
     case "escalation":
       return {
         title: `Review loop stopped after fix round ${round}`,
-        detail: `${blocking} gating ${blocking === 1 ? "finding is" : "findings are"} still open. Accept the code as it is, or run one more fix round.`,
+        detail: `${blocking} gating ${blocking === 1 ? "finding is" : "findings are"} still open. Accept the code as it is, or run one more fix round.${undecided > 0 ? ` To accept, first force fix or ignore each of the ${undecided} open ${undecided === 1 ? "finding" : "findings"}.` : ""}`,
       };
     case "finish":
       return {
@@ -426,6 +438,24 @@ export function currentFindings(
   const visible = visibleFindings(findings);
   if (task.mode !== "review" || latestRunId === undefined) return visible;
   return visible.filter((f) => f.runId === latestRunId);
+}
+
+/**
+ * Findings that need the user's fix-or-ignore decision before `gate` lets
+ * the task on: at triage the open Medium ones (open Critical/High ones go
+ * into the fix round), at escalation and finish every open Critical, High
+ * and Medium one (see `needsDecision`). None at other gates.
+ */
+export function undecidedFindings(gate: Gate | null, findings: readonly Finding[]): Finding[] {
+  switch (gate) {
+    case "triage":
+      return findings.filter((f) => f.status === "open" && f.severity === "medium");
+    case "escalation":
+    case "finish":
+      return findings.filter(needsDecision);
+    default:
+      return [];
+  }
 }
 
 /** A finding still gating the loop: Critical/High and neither fixed nor ignored, or force-fixed. */

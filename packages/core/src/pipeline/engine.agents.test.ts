@@ -2,6 +2,7 @@ import {
   TASK_STOPPED_ERROR,
   type DeliveryAction,
   type DeliveryPlan,
+  type ReviewFinding,
   type Task,
 } from "@blackwall/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,12 +10,13 @@ import { localDelivery } from "./engine.js";
 import type { DeliveryContext } from "./delivery.js";
 import type { CheckOutcome, CheckRunner } from "./checks.js";
 import { SETUP_SKIPPED_EVENT, SETUP_STARTED_EVENT } from "./setup.js";
-import { NO_HUMAN_ANSWER } from "./stages.js";
+import { FINDINGS_DECIDED_EVENT, NO_HUMAN_ANSWER } from "./stages.js";
 import {
   closeEngineTest,
   openEngineTest,
   createDefaultStages,
   highFinding,
+  type Call,
   type Harness,
   harness,
   agentService,
@@ -378,6 +380,129 @@ describe("autonomous mode", () => {
     ]);
     const answers = h.calls.find((c) => c.stage === "plan-answers")!.options.prompt;
     expect(answers).toContain("No human is in the loop");
+  });
+
+  describe("Medium findings", () => {
+    const mediumFinding: ReviewFinding = {
+      ...highFinding,
+      severity: "medium",
+      title: "Error message leaks the user name",
+      file: "src/errors.ts",
+    };
+    const decide = (decision: unknown) => {
+      let reviews = 0;
+      return (stage: Call) => {
+        if (stage === "code-review") {
+          return { structured: { findings: reviews++ === 0 ? [mediumFinding] : [] } };
+        }
+        if (stage === "decide-findings") return { structured: decision };
+        return {};
+      };
+    };
+    const medium = (taskId: string) =>
+      r.findings.listByTask(taskId).find((f) => f.severity === "medium")!;
+    const decided = (taskId: string) => {
+      const planner = task(taskId).agents.planner;
+      const step = stepsOf(taskId).find((s) => s.stage === "aggregate" && s.agentId === planner)!;
+      return r.stepEvents.list(step.id).filter((e) => e.type === FINDINGS_DECIDED_EVENT);
+    };
+
+    it("has the planner ignore one in Aggregate, with its reason logged", async () => {
+      const h = harness(
+        decide({ decisions: [{ finding: 1, decision: "ignore", reason: "Style only." }] }),
+        { autonomous: () => true, planActions: [merge], deliver: recording },
+      );
+      const seeded = seedTask();
+      h.engine.enqueue(seeded.id);
+      await settle(h.engine);
+
+      expect(task(seeded.id)).toMatchObject({ status: "done", deliveryTargets: ["merge-main"] });
+      const finding = medium(seeded.id);
+      expect(finding.status).toBe("force-ignore");
+      expect(decided(seeded.id).map((e) => e.payload)).toEqual([
+        {
+          decisions: [{ findingId: finding.id, decision: "ignore", reason: "Style only." }],
+          missing: 0,
+          invalid: false,
+        },
+      ]);
+      const prompt = h.calls.find((c) => c.stage === "decide-findings")!.options.prompt;
+      expect(prompt).toContain("1. [medium] Error message leaks the user name");
+      expect(prompt).toContain("Reported in round 0.");
+      expect(prompt).toContain("3 fix rounds are left");
+      expect(h.calls.filter((c) => c.stage === "implement")).toHaveLength(1);
+    });
+
+    it("runs a fix round for one the planner chose to fix", async () => {
+      const h = harness(
+        decide({ decisions: [{ finding: 1, decision: "fix", reason: "Leaks data." }] }),
+        { autonomous: () => true, planActions: [merge], deliver: recording },
+      );
+      const seeded = seedTask();
+      h.engine.enqueue(seeded.id);
+      await settle(h.engine);
+
+      expect(task(seeded.id).status).toBe("done");
+      expect(medium(seeded.id).status).toBe("fixed");
+      expect(h.calls.filter((c) => c.stage === "implement")).toHaveLength(2);
+      expect(h.calls.filter((c) => c.stage === "decide-findings")).toHaveLength(1);
+    });
+
+    it("leaves the triage to the user when the reply has the wrong shape", async () => {
+      const logs: string[] = [];
+      const h = harness(decide({ decisions: "ignore all" }), {
+        autonomous: () => true,
+        planActions: [merge],
+        log: (message) => logs.push(message),
+      });
+      const seeded = seedTask();
+      h.engine.enqueue(seeded.id);
+      await settle(h.engine);
+
+      expect(task(seeded.id)).toMatchObject({ status: "needs-you", gate: "triage" });
+      expect(medium(seeded.id).status).toBe("open");
+      expect(decided(seeded.id).map((e) => e.payload)).toEqual([
+        { decisions: [], missing: 1, invalid: true },
+      ]);
+      expect(logs).toContain(
+        `Task ${seeded.id}: autonomous triage left for the user (1 Medium finding undecided)`,
+      );
+      expect(h.deliveries).toEqual([]);
+    });
+
+    it("does not ask again when Aggregate runs again after deciding", async () => {
+      const defaults = createDefaultStages();
+      let failed = false;
+      const h = harness(
+        decide({ decisions: [{ finding: 1, decision: "ignore", reason: "Already fixed." }] }),
+        {
+          autonomous: () => true,
+          planActions: [merge],
+          deliver: recording,
+          stages: {
+            ...defaults,
+            async aggregate(ctx) {
+              const result = await defaults.aggregate(ctx);
+              if (!failed) {
+                failed = true;
+                throw new Error("disk full");
+              }
+              return result;
+            },
+          },
+        },
+      );
+      const seeded = seedTask();
+      h.engine.enqueue(seeded.id);
+      await settle(h.engine);
+      expect(task(seeded.id)).toMatchObject({ status: "failed", error: "disk full" });
+
+      h.engine.resume(seeded.id);
+      await settle(h.engine);
+      expect(task(seeded.id).status).toBe("done");
+      expect(medium(seeded.id).status).toBe("force-ignore");
+      expect(h.calls.filter((c) => c.stage === "decide-findings")).toHaveLength(1);
+    });
   });
 
   it("moves on tasks already waiting at a gate when autonomy is switched on", async () => {

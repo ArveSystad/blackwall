@@ -21,6 +21,8 @@ describe("messageRoute", () => {
     expect(messageRoute({ status: "needs-you", gate: "triage", mode: "work" })).toMatchObject({
       to: "implementer",
       decision: "approve",
+      send: "Continue",
+      placeholder: "Add an instruction for the next stage…",
     });
     expect(messageRoute({ status: "needs-you", gate: "plan-approval", mode: null })).toMatchObject({
       to: "planner",

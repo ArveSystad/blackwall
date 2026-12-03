@@ -42,6 +42,7 @@ import {
   defaultTab,
   diffStat,
   isBlocking,
+  undecidedFindings,
   isTabEnabled,
   openQuestionCount,
   parseDiff,
@@ -83,7 +84,13 @@ function TabDecoration({ tab, task, data }: { tab: TaskTab; task: Task; data: Ta
       const active = data.visibleFindings.filter((f) => f.status !== "fixed");
       if (active.length === 0) return null;
       const blocking = active.filter(isBlocking).length;
-      return <Count needs={task.status === "needs-you" && blocking > 0}>{active.length}</Count>;
+      const undecided =
+        task.mode === "review" ? 0 : undecidedFindings(task.gate, data.visibleFindings).length;
+      return (
+        <Count needs={task.status === "needs-you" && (blocking > 0 || undecided > 0)}>
+          {active.length}
+        </Count>
+      );
     }
     case "diff": {
       const diffs = data.diffs.data ?? [];
@@ -268,6 +275,10 @@ function TaskScreen({ task }: { task: Task }) {
     openQuestions,
     blocking: data.visibleFindings.filter(isBlocking).length,
     round: data.round,
+    undecided:
+      task.status === "needs-you" && task.mode !== "review"
+        ? undecidedFindings(task.gate, data.visibleFindings).length
+        : 0,
   };
 
   useTaskKeys((key) => {
@@ -335,6 +346,11 @@ function TaskScreen({ task }: { task: Task }) {
           <FindingsPanel
             task={task}
             findings={data.visibleFindings}
+            undecided={
+              task.status === "needs-you" && task.mode !== "review"
+                ? undecidedFindings(task.gate, data.visibleFindings)
+                : []
+            }
             steps={data.steps}
             branchDiff={data.branchDiff.data}
           />
@@ -365,7 +381,14 @@ function TaskScreen({ task }: { task: Task }) {
           />
         );
       case "finish":
-        return <FinishPanel task={task} data={data} action={action} />;
+        return (
+          <FinishPanel
+            task={task}
+            data={data}
+            action={action}
+            onOpenFindings={() => chooseTab("findings")}
+          />
+        );
     }
   }
 

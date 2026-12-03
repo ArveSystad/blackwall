@@ -1,9 +1,12 @@
 import {
   MAX_CHECK_RETRIES,
+  MAX_FIX_ROUNDS,
   MAX_GRILL_ROUNDS,
   MAX_MEMORIES_PER_TASK,
   MAX_MEMORY_CHARS,
   MAX_TITLE_CHARS,
+  findingDecisionsOutputJsonSchema,
+  findingDecisionsOutputSchema,
   planAnswersOutputJsonSchema,
   planAnswersOutputSchema,
   planReviewOutputJsonSchema,
@@ -36,7 +39,7 @@ import { defaultBranchOf } from "../repos/service.js";
 import { ensureScratchDir } from "./artifacts.js";
 import type { CiFailure } from "./ci.js";
 import { runCheckCommand, type CheckOutcome, type CheckRunner } from "./checks.js";
-import { blockingFindings, planMerges } from "./findings.js";
+import { blockingFindings, planMerges, undecidedFindings, undecidedMedium } from "./findings.js";
 import { followUpsPromptSection } from "./follow-ups.js";
 import { installSecurePlaybook } from "./playbook.js";
 import {
@@ -451,6 +454,23 @@ export const CHECKS_SKIPPED_EVENT = "checks.skipped";
  * from the reply; its payload is a {@link FollowUpsDropped}.
  */
 export const FOLLOW_UPS_DROPPED_EVENT = "summary.follow-ups-dropped";
+
+/**
+ * Step event Aggregate logs on the planner's step in autonomous mode once it
+ * decided the open Medium findings; its payload is a {@link FindingsDecided}.
+ */
+export const FINDINGS_DECIDED_EVENT = "findings.decided";
+
+/**
+ * Payload of a {@link FINDINGS_DECIDED_EVENT} event: the agent's decision and
+ * reason per finding, how many findings it skipped and whether its reply had
+ * the wrong shape (then `decisions` is empty).
+ */
+export interface FindingsDecided {
+  decisions: { findingId: string; decision: "fix" | "ignore"; reason: string }[];
+  missing: number;
+  invalid: boolean;
+}
 
 /** Payload of a {@link CHECKS_SKIPPED_EVENT} event; `files` is empty for `no-changes`. */
 export interface ChecksSkipped {
@@ -1219,9 +1239,12 @@ async function codeReview(
 }
 
 /**
- * Aggregate: merges this round's duplicate findings (see {@link planMerges})
- * and counts what gates the loop: open Critical/High findings plus every
- * force-fixed one. Force-ignored findings never gate.
+ * Aggregate: merges this round's duplicate findings (see {@link planMerges}),
+ * lets the planner decide open Medium findings in an autonomous work task
+ * (see {@link decideFindings}), and counts what gates the loop (open
+ * Critical/High findings plus every force-fixed one; force-ignored findings
+ * never gate) and what still needs a decision (open Critical/High/Medium
+ * findings from any round).
  */
 async function aggregate(ctx: StageContext): Promise<StageResults["aggregate"]> {
   const { task, run, round, repositories: r } = ctx;
@@ -1237,12 +1260,112 @@ async function aggregate(ctx: StageContext): Promise<StageResults["aggregate"]> 
       ctx.publish({ type: "finding.upserted", payload: { finding: duplicate } });
     }
   }
-  return { blocking: blockingFindings(r.findings.listByTask(task.id)).length };
+  if (ctx.autonomous && ctx.pipeline === "work") {
+    await decideFindings(ctx, r.findings.listByTask(task.id));
+  }
+  const findings = r.findings.listByTask(task.id);
+  return {
+    blocking: blockingFindings(findings).length,
+    undecided: undecidedFindings(findings).length,
+  };
+}
+
+/** Sets an agent's decision on a finding that is still open; decided ones stay as they are. */
+function applyDecision(ctx: StageContext, findingId: string, decision: "fix" | "ignore"): void {
+  const r = ctx.repositories;
+  if (r.findings.get(findingId)?.status !== "open") return;
+  const finding = r.findings.setStatus(
+    findingId,
+    decision === "fix" ? "force-fix" : "force-ignore",
+  );
+  ctx.publish({ type: "finding.upserted", payload: { finding } });
 }
 
 /**
- * Findings left open at the summary: the Medium/Low ones below the gate, plus
- * any blocker the user accepted at an escalation. Most severe first.
+ * Autonomous mode: the planner, read-only, decides fix or ignore for every
+ * open Medium finding (from any round), each with a reason, logged as a
+ * {@link FINDINGS_DECIDED_EVENT} on its step. A reply in the wrong shape, or
+ * one that skips a finding, leaves those findings open, so the task stops at
+ * triage for the user. A resumed visit re-applies the logged decisions
+ * instead of asking again.
+ */
+async function decideFindings(ctx: StageContext, findings: readonly Finding[]): Promise<void> {
+  const { task, round } = ctx;
+  const planner = single(task, "planner");
+  const ownStep = () =>
+    ctx.repositories.steps
+      .listByRun(ctx.run.id)
+      .find((s) => s.stage === ctx.stage && s.visit === ctx.visit && s.agentId === planner);
+  const earlierStep = ownStep();
+  const logged = earlierStep
+    ? (ctx.repositories.stepEvents.lastOfType(earlierStep.id, FINDINGS_DECIDED_EVENT)?.payload as
+        FindingsDecided | undefined)
+    : undefined;
+  if (logged) {
+    for (const d of logged.decisions) applyDecision(ctx, d.findingId, d.decision);
+    return;
+  }
+
+  const medium = undecidedMedium(findings);
+  if (medium.length === 0) return;
+  const blockers = blockingFindings(findings).filter((f) => f.round === round);
+  const roundsLeft = Math.max(0, MAX_FIX_ROUNDS - round);
+  const numbered = medium
+    .map((f, i) => `${i + 1}. ${describeFinding(f).slice(2)}\n  Reported in round ${f.round}.`)
+    .join("\n");
+  const reply = await ctx.runAgent({
+    agentId: planner,
+    asStage: "inform",
+    prompt: prompt(
+      `# Task\n\n${describeOrigin(task)}`,
+      section("Details", task.freeText),
+      section("Plan", task.plan),
+      section("Medium findings to decide", numbered),
+      section(
+        "Critical and High findings the next fix round addresses anyway",
+        blockers.map(describeFinding).join("\n"),
+      ),
+      [
+        "No human is in the loop: decide for each Medium finding above, by its number, whether the implementer fixes it (`fix`) or the task leaves it (`ignore`), each with a one-sentence reason.",
+        'Read the current branch (`git diff`, the files) first and check that each finding still applies: findings from earlier rounds may already be fixed. If one no longer applies, choose `ignore` with the reason "already fixed".',
+        "Lean towards `fix` for real defects and towards `ignore` for style, speculation or work outside the task's scope.",
+        roundsLeft > 0
+          ? `${roundsLeft} fix ${roundsLeft === 1 ? "round is" : "rounds are"} left before the task escalates to the user.`
+          : "No fix rounds are left: choosing `fix` escalates the task to the user.",
+        "Do not change any files.",
+        'Reply with a JSON object `{ "decisions": [{ "finding": 1, "decision": "fix", "reason": "<one sentence>" }] }`.',
+      ].join("\n"),
+    ),
+    jsonSchema: findingDecisionsOutputJsonSchema(),
+  });
+
+  const parsed = findingDecisionsOutputSchema.safeParse(reply.structured);
+  const byNumber = new Map(
+    (parsed.success ? parsed.data.decisions : []).map((d) => [d.finding, d]),
+  );
+  const decisions: FindingsDecided["decisions"] = [];
+  medium.forEach((f, i) => {
+    const d = byNumber.get(i + 1);
+    if (d) decisions.push({ findingId: f.id, decision: d.decision, reason: d.reason });
+  });
+  const step = ownStep();
+  if (step) {
+    const payload: FindingsDecided = {
+      decisions,
+      missing: medium.length - decisions.length,
+      invalid: !parsed.success,
+    };
+    // Logged before applying, so a resumed visit re-applies exactly these decisions.
+    logEvent(ctx, step.id, FINDINGS_DECIDED_EVENT, payload);
+  }
+  for (const d of decisions) applyDecision(ctx, d.findingId, d.decision);
+}
+
+/**
+ * Findings left open at the summary: the Low ones below the gate (Medium and
+ * worse ones need a decision first; only tasks from before that rule can
+ * carry them here). Force-ignored findings are not included; see
+ * {@link finalSummary}. Most severe first.
  */
 export function leftoverFindings(findings: readonly Finding[]): Finding[] {
   return findings
@@ -1250,22 +1373,27 @@ export function leftoverFindings(findings: readonly Finding[]): Finding[] {
     .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
 }
 
-function describeLeftover(f: Finding): string {
+function describeLeftover(f: Finding, ignored: boolean): string {
   const where = f.file ? ` (\`${f.file}${f.lineStart ? `:${f.lineStart}` : ""}\`)` : "";
-  return `- **[${f.severity}] ${f.title}**${where}: ${f.explanation.trim().split("\n")[0]}`;
+  const mark = ignored ? " (ignored)" : "";
+  return `- **[${f.severity}] ${f.title}**${mark}${where}: ${f.explanation.trim().split("\n")[0]}`;
 }
 
 const LEFT_OPEN = "\n\n### Left open\n\n";
 
 /**
  * The summary as shown in blackwall: the summarizer's text, then the findings
- * left open (Medium/Low, or blockers accepted as is), listed by the harness so
- * none goes missing.
+ * left open (see {@link leftoverFindings}) and the force-ignored ones, marked
+ * `(ignored)`, most severe first, listed by the harness so none goes missing.
  */
 export function finalSummary(text: string, findings: readonly Finding[]): string {
-  const leftovers = leftoverFindings(findings);
+  const leftovers = [
+    ...leftoverFindings(findings),
+    ...findings.filter((f) => f.status === "force-ignore"),
+  ].sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   if (leftovers.length === 0) return text.trim();
-  return `${text.trim()}${LEFT_OPEN}${leftovers.map(describeLeftover).join("\n")}`;
+  const items = leftovers.map((f) => describeLeftover(f, f.status === "force-ignore"));
+  return `${text.trim()}${LEFT_OPEN}${items.join("\n")}`;
 }
 
 /** A {@link finalSummary} without the findings left open, for outbound text. */

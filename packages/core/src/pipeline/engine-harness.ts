@@ -99,7 +99,8 @@ export const highFinding: ReviewFinding = {
  * planner folding the user's answers into the plan (`plan-fold`); Checks runs
  * the summarizer's commit message (`commit`) and its rewrites after a
  * commit-msg hook rejected one (`commit-rewrite`). The planner turning a
- * plan's `### Subtasks` section into data is `subtasks`.
+ * plan's `### Subtasks` section into data is `subtasks`. The planner deciding
+ * open Medium findings in an autonomous Aggregate is `decide-findings`.
  */
 export type Call =
   | Stage
@@ -108,7 +109,8 @@ export type Call =
   | "commit"
   | "commit-rewrite"
   | "resolve-conflicts"
-  | "subtasks";
+  | "subtasks"
+  | "decide-findings";
 
 export function stageOf(options: AgentRunOptions): Call {
   if (options.prompt === RESUME_PROMPT) return "implement";
@@ -124,6 +126,7 @@ export function stageOf(options: AgentRunOptions): Call {
   if (options.prompt.includes("Return the items under the plan's `### Subtasks` heading")) {
     return "subtasks";
   }
+  if (options.prompt.includes("## Medium findings to decide")) return "decide-findings";
   if (options.jsonSchema) return "code-review";
   if (options.prompt.includes("write a concrete implementation plan")) return "inform";
   return "implement";

@@ -50,6 +50,10 @@ import {
   findingSchema,
   grillQuestionSchema,
   isGatingSeverity,
+  needsDecision,
+  FINDING_STATUSES,
+  findingDecisionsOutputJsonSchema,
+  findingDecisionsOutputSchema,
   isUserComment,
   newBacklogItemInputSchema,
   newTaskInputSchema,
@@ -737,6 +741,16 @@ describe("findingSchema", () => {
       false,
       false,
     ]);
+  });
+
+  it("needs a decision only while open and Medium or worse", () => {
+    for (const status of FINDING_STATUSES) {
+      expect(
+        (["critical", "high", "medium", "low"] as const).map((severity) =>
+          needsDecision({ severity, status }),
+        ),
+      ).toEqual(status === "open" ? [true, true, true, false] : [false, false, false, false]);
+    }
   });
 });
 
@@ -1553,6 +1567,25 @@ describe("plan review output", () => {
         .success,
     ).toBe(false);
     expect(planAnswersOutputJsonSchema().required).toEqual(["answers", "plan"]);
+  });
+
+  it("parses an agent's decisions on open findings", () => {
+    const output = {
+      decisions: [
+        { finding: 1, decision: "fix", reason: "A real defect" },
+        { finding: 2, decision: "ignore", reason: "already fixed" },
+      ],
+    };
+    expect(findingDecisionsOutputSchema.parse(output)).toEqual(output);
+    const bad = (decision: Record<string, unknown>) =>
+      findingDecisionsOutputSchema.safeParse({
+        decisions: [{ finding: 1, decision: "fix", reason: "r", ...decision }],
+      }).success;
+    expect(bad({ finding: 0 })).toBe(false);
+    expect(bad({ decision: "skip" })).toBe(false);
+    expect(bad({ reason: " " })).toBe(false);
+    expect(bad({ extra: true })).toBe(false);
+    expect(findingDecisionsOutputJsonSchema().required).toEqual(["decisions"]);
   });
 });
 

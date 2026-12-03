@@ -437,6 +437,13 @@ describe("pipeline engine", () => {
     await expect(
       h.engine.respond(seeded.id, { gate: "finish", decision: "approve" }),
     ).rejects.toThrow(TaskStateError);
+    // Accept as is needs a decision on every open blocker first.
+    await expect(
+      h.engine.respond(seeded.id, { gate: "escalation", decision: "approve" }),
+    ).rejects.toThrow(/need(s)? a decision: force fix or ignore each one/);
+    for (const f of r.findings.listByTask(seeded.id).filter((f) => f.status === "open")) {
+      h.engine.overrideFinding(seeded.id, f.id, { status: "force-ignore" });
+    }
     await h.engine.respond(seeded.id, { gate: "escalation", decision: "approve" });
     await settle(h.engine);
     expect(task(seeded.id)).toMatchObject({ status: "needs-you", gate: "finish" });

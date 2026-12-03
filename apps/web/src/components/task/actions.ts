@@ -125,8 +125,9 @@ export function messageRoute(
       return {
         to: "implementer",
         decision: "approve",
-        send: "Start fix round",
-        placeholder: "Add an instruction or context for the next fix round…",
+        // A fix round, or the summary when nothing is left to fix.
+        send: "Continue",
+        placeholder: "Add an instruction for the next stage…",
       };
     case "escalation":
     case "finish":

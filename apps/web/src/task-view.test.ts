@@ -45,6 +45,7 @@ import {
   findingLocation,
   findingsOffDiff,
   gateBanner,
+  undecidedFindings,
   initialTicks,
   hunkFindings,
   hunkThreads,
@@ -1448,6 +1449,25 @@ describe("tabs and banner", () => {
     expect(triage.detail).toContain("start fix round 2");
   });
 
+  it("asks for a decision on Medium findings at triage and escalation", () => {
+    const at = (gate: "triage" | "escalation", counts: { blocking: number; undecided: number }) =>
+      gateBanner(
+        { gate, mode: null, delivering: false },
+        { openQuestions: 0, round: 1, ...counts },
+      );
+    const mediumOnly = at("triage", { blocking: 0, undecided: 2 });
+    expect(mediumOnly.title).toBe("2 Medium findings need your call");
+    expect(mediumOnly.detail).toContain("Ones from earlier rounds may already be fixed");
+    expect(mediumOnly.detail).toContain("moves on to Finish");
+    const mixed = at("triage", { blocking: 1, undecided: 1 });
+    expect(mixed.title).toBe("Fix round 1 paused for your triage");
+    expect(mixed.detail).toContain("Also decide on 1 Medium finding.");
+    expect(at("triage", { blocking: 1, undecided: 0 }).detail).not.toContain("Also decide");
+    expect(at("escalation", { blocking: 1, undecided: 2 }).detail).toContain(
+      "To accept, first force fix or ignore each of the 2 open findings.",
+    );
+  });
+
   it("says a delivering task is finishing", () => {
     const counts = { openQuestions: 0, blocking: 0, round: 1 };
     const finishing = gateBanner({ gate: "finish", mode: null, delivering: true }, counts);
@@ -1457,6 +1477,19 @@ describe("tabs and banner", () => {
 });
 
 describe("findings", () => {
+  it("lists the findings each gate needs a decision on", () => {
+    const high = finding({ severity: "high" });
+    const medium = finding({ severity: "medium", round: 0 });
+    const low = finding({ severity: "low" });
+    const ignored = finding({ severity: "medium", status: "force-ignore" });
+    const all = [high, medium, low, ignored];
+    expect(undecidedFindings("triage", all)).toEqual([medium]);
+    expect(undecidedFindings("escalation", all)).toEqual([high, medium]);
+    expect(undecidedFindings("finish", all)).toEqual([high, medium]);
+    expect(undecidedFindings("plan-approval", all)).toEqual([]);
+    expect(undecidedFindings(null, all)).toEqual([]);
+  });
+
   it("gates on open Critical/High and force-fixed findings", () => {
     expect(isBlocking({ severity: "high", status: "open" })).toBe(true);
     expect(isBlocking({ severity: "high", status: "force-ignore" })).toBe(false);

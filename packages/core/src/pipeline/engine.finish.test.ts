@@ -12,7 +12,7 @@ import {
   createDeliverer,
 } from "./delivery.js";
 import { InvalidGateResponseError } from "./transitions.js";
-import { FOLLOW_UPS_DROPPED_EVENT } from "./stages.js";
+import { FOLLOW_UPS_DROPPED_EVENT, withoutLeftovers } from "./stages.js";
 import {
   closeEngineTest,
   openEngineTest,
@@ -52,11 +52,22 @@ describe("summarize and finish", () => {
     return seeded;
   }
 
-  it("stores the summary with the open findings appended, the short summary and the squash message", async () => {
+  it("stores the summary with the open and ignored findings appended, the short summary and the squash message", async () => {
+    const lowFinding: ReviewFinding = {
+      ...highFinding,
+      severity: "low",
+      title: "Name the helper better",
+      file: "src/util.ts",
+    };
     const h = harness((stage, options) => {
-      if (stage === "code-review") return { structured: { findings: [mediumFinding] } };
+      if (stage === "code-review") return { structured: { findings: [lowFinding, mediumFinding] } };
       if (stage === "summarize") {
-        expect(options.prompt).toContain("Error message leaks the user name");
+        const leftOpen = options.prompt.split("## Findings left open")[1]!.split("## ")[0]!;
+        expect(leftOpen).toContain("Name the helper better");
+        expect(leftOpen).not.toContain("Error message leaks the user name");
+        expect(options.prompt).toContain(
+          "## Findings the user chose to ignore\n\n- [medium] Error message leaks the user name",
+        );
         expect(options.prompt).toContain("Do not mention ABC-1");
         expect(options.prompt).toContain("Also write `shortSummary`");
         return {
@@ -69,13 +80,30 @@ describe("summarize and finish", () => {
       }
       return {};
     });
-    const seeded = await atFinish(h, {
-      origin: { kind: "jira-issue", key: "ABC-1", connectionId: null },
-    });
+    const seeded = seedTask({ origin: { kind: "jira-issue", key: "ABC-1", connectionId: null } });
+    h.engine.enqueue(seeded.id);
+    await settle(h.engine);
+    await h.engine.respond(seeded.id, { gate: "plan-approval", decision: "approve" });
+    await settle(h.engine);
+    expect(task(seeded.id)).toMatchObject({ status: "needs-you", gate: "triage" });
+    const medium = r.findings.listByTask(seeded.id).find((f) => f.severity === "medium")!;
+    h.engine.overrideFinding(seeded.id, medium.id, { status: "force-ignore" });
+    await h.engine.respond(seeded.id, { gate: "triage", decision: "approve" });
+    await settle(h.engine);
+    expect(task(seeded.id)).toMatchObject({ status: "needs-you", gate: "finish" });
+
     const { summary, shortSummary, squashMessage } = task(seeded.id);
     expect(summary).toBe(
-      "Compared passwords strictly.\n\n### Left open\n\n- **[medium] Error message leaks the user name** (`src/login.ts:12`): Type coercion lets an empty password through.",
+      [
+        "Compared passwords strictly.",
+        "",
+        "### Left open",
+        "",
+        "- **[medium] Error message leaks the user name** (ignored) (`src/login.ts:12`): Type coercion lets an empty password through.",
+        "- **[low] Name the helper better** (`src/util.ts:3`): Type coercion lets an empty password through.",
+      ].join("\n"),
     );
+    expect(withoutLeftovers(summary!)).toBe("Compared passwords strictly.");
     expect(shortSummary).toBe("Logins now reject wrong passwords.");
     expect(squashMessage).toBe("chore: ABC-1 Fix login");
   });
@@ -804,6 +832,91 @@ describe("summarize and finish", () => {
       approve: false,
     });
     expect(task(seeded.id)).toMatchObject({ status: "done", deliveryTargets: ["pr-review"] });
+  });
+});
+
+describe("Medium findings need a decision", () => {
+  const mediumFinding: ReviewFinding = {
+    ...highFinding,
+    severity: "medium",
+    title: "Error message leaks the user name",
+    file: "src/errors.ts",
+  };
+
+  async function atTriage(h: Harness) {
+    const seeded = seedTask();
+    h.engine.enqueue(seeded.id);
+    await settle(h.engine);
+    await h.engine.respond(seeded.id, { gate: "plan-approval", decision: "approve" });
+    await settle(h.engine);
+    expect(task(seeded.id)).toMatchObject({ status: "needs-you", gate: "triage" });
+    return seeded;
+  }
+
+  const firstRoundOnly = (findings: ReviewFinding[]) => {
+    let reviews = 0;
+    return (stage: Call) =>
+      stage === "code-review" ? { structured: { findings: reviews++ === 0 ? findings : [] } } : {};
+  };
+  const medium = (taskId: string) =>
+    r.findings.listByTask(taskId).find((f) => f.severity === "medium")!;
+
+  it("stops at triage, not finish, and refuses to continue while one is open", async () => {
+    const h = harness(firstRoundOnly([mediumFinding]));
+    const seeded = await atTriage(h);
+    expect(h.calls.some((c) => c.stage === "summarize")).toBe(false);
+    await expect(
+      h.engine.respond(seeded.id, { gate: "triage", decision: "approve" }),
+    ).rejects.toThrow("1 Medium finding still needs a decision: force fix or ignore each one");
+
+    h.engine.overrideFinding(seeded.id, medium(seeded.id).id, { status: "force-ignore" });
+    await h.engine.respond(seeded.id, { gate: "triage", decision: "approve" });
+    await settle(h.engine);
+    expect(task(seeded.id)).toMatchObject({ status: "needs-you", gate: "finish" });
+    expect(h.calls.filter((c) => c.stage === "implement")).toHaveLength(1);
+  });
+
+  it("runs a fix round for a force-fixed one", async () => {
+    const h = harness(firstRoundOnly([mediumFinding]));
+    const seeded = await atTriage(h);
+    h.engine.overrideFinding(seeded.id, medium(seeded.id).id, { status: "force-fix" });
+    await h.engine.respond(seeded.id, { gate: "triage", decision: "approve" });
+    await settle(h.engine);
+    expect(task(seeded.id)).toMatchObject({ status: "needs-you", gate: "finish" });
+    expect(h.calls.filter((c) => c.stage === "implement")).toHaveLength(2);
+    expect(medium(seeded.id).status).toBe("fixed");
+  });
+
+  it("still asks about a Medium from an earlier round that no later review reported", async () => {
+    const h = harness(firstRoundOnly([highFinding, mediumFinding]));
+    const seeded = await atTriage(h);
+    // The fix round fixed the blocker only; the round-0 Medium is still open.
+    expect(h.calls.filter((c) => c.stage === "implement")).toHaveLength(2);
+    expect(medium(seeded.id)).toMatchObject({ status: "open", round: 0 });
+    await expect(
+      h.engine.respond(seeded.id, { gate: "triage", decision: "approve" }),
+    ).rejects.toThrow(/1 Medium finding still needs a decision/);
+  });
+
+  it("refuses to finish while a finding is undecided", async () => {
+    const h = harness();
+    const seeded = seedTask();
+    h.engine.enqueue(seeded.id);
+    await settle(h.engine);
+    await h.engine.respond(seeded.id, { gate: "plan-approval", decision: "approve" });
+    await settle(h.engine);
+    expect(task(seeded.id)).toMatchObject({ status: "needs-you", gate: "finish" });
+    // A task that reached finish before the rule, with a Medium still open.
+    const run = r.runs.listByTask(seeded.id).at(-1)!;
+    r.findings.createMany([
+      { ...mediumFinding, taskId: seeded.id, runId: run.id, stepId: null, round: 0 },
+    ]);
+    await expect(
+      h.engine.respond(seeded.id, { gate: "finish", decision: "approve" }),
+    ).rejects.toThrow("1 finding still needs a decision: force fix or ignore each one");
+    h.engine.overrideFinding(seeded.id, medium(seeded.id).id, { status: "force-ignore" });
+    await h.engine.respond(seeded.id, { gate: "finish", decision: "approve" });
+    expect(task(seeded.id).status).toBe("done");
   });
 });
 

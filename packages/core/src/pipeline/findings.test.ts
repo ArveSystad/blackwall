@@ -1,6 +1,12 @@
 import type { Finding } from "@blackwall/shared";
 import { describe, expect, it } from "vitest";
-import { blockingFindings, planMerges, sameIssue } from "./findings.js";
+import {
+  blockingFindings,
+  planMerges,
+  sameIssue,
+  undecidedFindings,
+  undecidedMedium,
+} from "./findings.js";
 
 let next = 0;
 const now = new Date();
@@ -29,6 +35,24 @@ function finding(patch: Partial<Finding> = {}): Finding {
     ...patch,
   };
 }
+
+describe("undecided findings", () => {
+  it("counts open Critical/High/Medium findings from any round, never decided ones", () => {
+    const earlierMedium = finding({ severity: "medium", round: 0 });
+    const high = finding({ severity: "high", round: 2 });
+    const medium = finding({ severity: "medium", round: 2 });
+    const decided = [
+      finding({ severity: "low" }),
+      finding({ severity: "medium", status: "force-fix" }),
+      finding({ severity: "medium", status: "force-ignore" }),
+      finding({ severity: "high", status: "fixed" }),
+      finding({ severity: "medium", status: "merged" }),
+    ];
+    const all = [earlierMedium, high, medium, ...decided];
+    expect(undecidedFindings(all)).toEqual([earlierMedium, high, medium]);
+    expect(undecidedMedium(all)).toEqual([earlierMedium, medium]);
+  });
+});
 
 describe("blockingFindings", () => {
   it("gates on open Critical/High and any force-fixed finding, never on ignored ones", () => {

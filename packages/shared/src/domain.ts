@@ -60,8 +60,9 @@ export const STEP_STATUSES = [
 /**
  * What a `needs-you` task waits on. `questions`: grill questions only a human
  * can answer. `plan-approval`: approve the plan before any code is touched.
- * `triage`: triage findings (pause-each-round mode, or before posting a PR
- * review). `escalation`: the review loop hit its round cap. `finish`: confirm
+ * `triage`: triage findings (pause-each-round mode, Medium findings no one
+ * has decided on before the summary, or before posting a PR review).
+ * `escalation`: the review loop hit its round cap. `finish`: confirm
  * the delivery actions.
  */
 export const GATES = ["questions", "plan-approval", "triage", "escalation", "finish"] as const;
@@ -86,6 +87,15 @@ export const MAX_CHECK_RETRIES = 1;
 export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 /** Severities that block the code review loop. */
 export const GATING_SEVERITIES = ["critical", "high"] as const satisfies readonly Severity[];
+/**
+ * Severities that need an explicit fix-or-ignore decision in a work task
+ * before it can reach or use its Finish step.
+ */
+export const TRIAGE_SEVERITIES = [
+  "critical",
+  "high",
+  "medium",
+] as const satisfies readonly Severity[];
 /**
  * `open`: reported, not yet fixed. `fixed`: a fix round addressed it.
  * `force-fix` / `force-ignore`: the user's override. `merged`: a duplicate the
@@ -200,6 +210,16 @@ export type BacklogStatus = z.infer<typeof backlogStatusSchema>;
 
 export function isGatingSeverity(severity: Severity): boolean {
   return (GATING_SEVERITIES as readonly Severity[]).includes(severity);
+}
+
+/**
+ * Whether a finding still needs a fix-or-ignore decision: open and Critical,
+ * High or Medium. Applies to every open finding on the task, whatever round
+ * reported it; a later review not reporting it again is no decision.
+ * Force-fixed, force-ignored, fixed and merged findings count as decided.
+ */
+export function needsDecision(f: Pick<Finding, "severity" | "status">): boolean {
+  return f.status === "open" && (TRIAGE_SEVERITIES as readonly Severity[]).includes(f.severity);
 }
 
 // ---------------------------------------------------------------------------
@@ -2918,6 +2938,31 @@ export type PlanAnswersOutput = z.infer<typeof planAnswersOutputSchema>;
 /** JSON Schema of the planner's grill answers. */
 export function planAnswersOutputJsonSchema(): Record<string, unknown> {
   return z.toJSONSchema(planAnswersOutputSchema);
+}
+
+/**
+ * An agent's fix-or-ignore decision on each numbered open Medium finding, in
+ * autonomous mode, each with a one-sentence reason.
+ */
+export const findingDecisionsOutputSchema = z
+  .object({
+    decisions: z.array(
+      z
+        .object({
+          /** 1-based number of the finding in the prompt. */
+          finding: z.int().positive(),
+          decision: z.enum(["fix", "ignore"]),
+          reason: z.string().trim().min(1),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+export type FindingDecisionsOutput = z.infer<typeof findingDecisionsOutputSchema>;
+
+/** JSON Schema of an agent's decisions on open findings. */
+export function findingDecisionsOutputJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(findingDecisionsOutputSchema);
 }
 
 /**

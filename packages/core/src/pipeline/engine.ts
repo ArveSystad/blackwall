@@ -57,7 +57,7 @@ import {
   type IssueCommentOutcome,
   type MergeConflict,
 } from "./delivery.js";
-import { blockingFindings } from "./findings.js";
+import { blockingFindings, undecidedFindings, undecidedMedium } from "./findings.js";
 import {
   WorkspaceArchiveError,
   type PrHeadSync,
@@ -1467,6 +1467,24 @@ export function createPipelineEngine({
         );
       }
     }
+    if (decision === "approve" && pipelineKind(task.mode) === "work") {
+      // Triage: open Critical/High findings go into the fix round approval starts.
+      // Accept as is and Finish: every Medium-or-worse finding needs a decision.
+      const findings = r.findings.listByTask(taskId);
+      const undecided =
+        gate === "triage"
+          ? undecidedMedium(findings)
+          : gate === "escalation" || gate === "finish"
+            ? undecidedFindings(findings)
+            : [];
+      if (undecided.length > 0) {
+        const n = undecided.length;
+        const what = `${gate === "triage" ? "Medium " : ""}${n === 1 ? "finding" : "findings"}`;
+        throw new TaskStateError(
+          `${n} ${what} still ${n === 1 ? "needs" : "need"} a decision: force fix or ignore each one`,
+        );
+      }
+    }
     if (!issueComment) return answerGate(task, parsed.data);
     if (gate !== "plan-approval" || decision !== "approve" || task.origin.kind !== "github-issue") {
       throw new InvalidGateResponseError(
@@ -1764,7 +1782,9 @@ export function createPipelineEngine({
    * agent would, through {@link respond} so every check still applies. Open
    * questions get {@link NO_HUMAN_ANSWER}; plan approval and triage are
    * approved; finish delivers locally only (see {@link localDelivery}).
-   * Escalations, and finishes with only outbound routes, wait for the user.
+   * Medium findings are decided by an agent in Aggregate; triage waits for the
+   * user only when some are still undecided. Escalations, finishes with
+   * undecided findings, and finishes with only outbound routes wait for the user.
    */
   async function autopilot(taskId: string): Promise<void> {
     if (stopped) return;
@@ -1784,10 +1804,27 @@ export function createPipelineEngine({
         break;
       }
       case "plan-approval":
-      case "triage":
         await respond(taskId, { gate, decision: "approve" });
         break;
+      case "triage": {
+        const undecided = undecidedMedium(r.findings.listByTask(taskId)).length;
+        if (undecided > 0) {
+          log(
+            `Task ${taskId}: autonomous triage left for the user (${undecided} Medium ${undecided === 1 ? "finding" : "findings"} undecided)`,
+          );
+          return;
+        }
+        await respond(taskId, { gate, decision: "approve" });
+        break;
+      }
       case "finish": {
+        const undecided = undecidedFindings(r.findings.listByTask(taskId)).length;
+        if (undecided > 0) {
+          log(
+            `Task ${taskId}: autonomous finish left for the user (${undecided} ${undecided === 1 ? "finding" : "findings"} undecided)`,
+          );
+          return;
+        }
         const run = latestRun(taskId);
         const confirmation = localDelivery(
           await delivery.plan(task, completedDeliveries(run), createdFollowUps(run)),
