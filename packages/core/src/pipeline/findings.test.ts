@@ -102,6 +102,44 @@ describe("planMerges", () => {
     expect(merge!.patch.explanation).toContain("Also reported:\n- Password compared with ==");
   });
 
+  it("lists a single-line duplicate on one bullet line, as before", () => {
+    const critical = finding({ severity: "critical" });
+    const high = finding({ suggestedFix: "Use ===" });
+    expect(planMerges([], [critical, high])[0]!.patch.explanation).toBe(
+      "Coercion lets an empty password through.\n\nAlso reported:\n" +
+        "- Password compared with ==: Coercion lets an empty password through. Suggested fix: Use ===",
+    );
+  });
+
+  it("indents a multi-line duplicate so it stays inside its bullet", () => {
+    const critical = finding({ severity: "critical" });
+    const high = finding({
+      explanation: "Flow:\n\n```mermaid\nflowchart LR\n  a --> b\n```",
+      suggestedFix: "```diff\n-a == b\n+a === b\n```",
+    });
+    const explanation = planMerges([], [critical, high])[0]!.patch.explanation!;
+    const bullet = explanation.slice(explanation.indexOf("Also reported:\n") + 15);
+    expect(bullet).toBe(
+      [
+        "- Password compared with ==: Flow:",
+        "",
+        "  ```mermaid",
+        "  flowchart LR",
+        "    a --> b",
+        "  ```",
+        "",
+        "  Suggested fix:",
+        "",
+        "  ```diff",
+        "  -a == b",
+        "  +a === b",
+        "  ```",
+      ].join("\n"),
+    );
+    const [, ...rest] = bullet.split("\n");
+    expect(rest.filter((l) => l !== "").every((l) => l.startsWith("  "))).toBe(true);
+  });
+
   it("keeps the user's override when the overridden finding has a duplicate", () => {
     const ignored = finding({ severity: "medium", status: "force-ignore" });
     const critical = finding({ severity: "critical" });

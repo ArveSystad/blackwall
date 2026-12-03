@@ -269,9 +269,9 @@ function HunkFinding({
           <span className="mono truncate text-[11px] text-muted-foreground">{location}</span>
         )}
       </div>
-      <p className={cn("m-0 whitespace-pre-wrap text-foreground", settled && "text-faint")}>
+      <Markdown illustrations illustrationControls={false} className={cn(settled && "text-faint")}>
         {finding.explanation}
-      </p>
+      </Markdown>
     </li>
   );
 }

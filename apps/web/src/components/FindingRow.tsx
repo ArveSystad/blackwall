@@ -7,11 +7,12 @@ import {
   type FindingOverride,
 } from "@blackwall/shared";
 import { cn } from "../lib/utils";
-import { findingLocation, looksLikeDiff, parseHunk } from "../task-view";
+import { findingLocation, looksLikeDiff, parseHunk, type FindingExcerpt } from "../task-view";
 import { AgentTile } from "./AgentTile";
 import { DiffView } from "./DiffView";
 import { codeBlock } from "./classes";
 import { ChevronRightIcon, LockIcon } from "./icons";
+import { Markdown } from "./Markdown";
 import { SeverityChip } from "./SeverityChip";
 import { Button } from "./ui/button";
 import { Chip, Tag } from "./ui/chip";
@@ -84,9 +85,10 @@ function Triage({
 }
 
 /**
- * One review finding (`.frow`); expands to why, the suggested fix, and Force
- * fix / Force ignore when `onOverride` is given, plus Delete when `onDelete` is
- * given.
+ * One review finding (`.frow`); expands to why (markdown, diagrams included)
+ * beside the code it points at when there is an `excerpt`, the suggested fix
+ * below them at full width, and Force fix / Force ignore when `onOverride` is
+ * given, plus Delete when `onDelete` is given.
  */
 export function FindingRow({
   finding,
@@ -94,6 +96,7 @@ export function FindingRow({
   cli,
   envNames,
   expanded,
+  excerpt,
   pending,
   onToggle,
   onOverride,
@@ -106,6 +109,8 @@ export function FindingRow({
   /** The variables the task's repo sets for that CLI; names only, for its tile. */
   envNames?: readonly string[];
   expanded: boolean;
+  /** The diff around the finding's lines (`findingExcerpt`); none hides the Code column. */
+  excerpt?: FindingExcerpt | null | undefined;
   pending: boolean;
   onToggle: () => void;
   /** Force fixes / force ignores the finding; only where overriding is allowed. */
@@ -179,56 +184,78 @@ export function FindingRow({
       {expanded && (
         <div
           role="row"
-          className="grid grid-cols-1 gap-5 border-b border-border bg-card px-5 pt-3 pb-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] lg:pl-[154px]"
+          className="flex flex-col gap-5 border-b border-border bg-card px-5 pt-3 pb-4 lg:pl-[154px]"
         >
-          <div role="cell" className="flex min-w-0 flex-col gap-2">
-            <span className="label text-muted-foreground">Why</span>
-            <p className="m-0 whitespace-pre-wrap text-foreground">{finding.explanation}</p>
-            <p className="m-0 text-meta text-muted-foreground">
-              Round {finding.round}
-              {finding.tags.length > 0 && ` · ${finding.tags.join(", ")}`}
-            </p>
-            {(finding.status === "open" ||
-              finding.status === "force-fix" ||
-              finding.status === "force-ignore") &&
-              (onOverride || onDelete) && (
-                <div className="mt-1 flex gap-1.5">
-                  {onOverride && (
-                    <>
-                      <Button
-                        size="sm"
-                        disabled={pending || finding.status === "force-fix"}
-                        onClick={() => onOverride("force-fix")}
-                      >
-                        Force fix
-                        <Kbd>F</Kbd>
-                      </Button>
+          <div
+            className={cn(
+              "grid grid-cols-1 gap-5",
+              excerpt && "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]",
+            )}
+          >
+            <div role="cell" className="flex min-w-0 flex-col gap-2">
+              <span className="label text-muted-foreground">Why</span>
+              <Markdown illustrations className="break-words">
+                {finding.explanation}
+              </Markdown>
+              <p className="m-0 text-meta text-muted-foreground">
+                Round {finding.round}
+                {finding.tags.length > 0 && ` · ${finding.tags.join(", ")}`}
+              </p>
+              {(finding.status === "open" ||
+                finding.status === "force-fix" ||
+                finding.status === "force-ignore") &&
+                (onOverride || onDelete) && (
+                  <div className="mt-1 flex gap-1.5">
+                    {onOverride && (
+                      <>
+                        <Button
+                          size="sm"
+                          disabled={pending || finding.status === "force-fix"}
+                          onClick={() => onOverride("force-fix")}
+                        >
+                          Force fix
+                          <Kbd>F</Kbd>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={pending || finding.status === "force-ignore"}
+                          onClick={() => onOverride("force-ignore")}
+                        >
+                          Force ignore
+                          <Kbd>I</Kbd>
+                        </Button>
+                      </>
+                    )}
+                    {onDelete && (
                       <Button
                         size="sm"
                         variant="ghost"
-                        disabled={pending || finding.status === "force-ignore"}
-                        onClick={() => onOverride("force-ignore")}
+                        className="hover:text-destructive"
+                        disabled={pending}
+                        title="Deletes this finding; it will not be posted"
+                        onClick={onDelete}
                       >
-                        Force ignore
-                        <Kbd>I</Kbd>
+                        Delete
+                        <Kbd>D</Kbd>
                       </Button>
-                    </>
+                    )}
+                  </div>
+                )}
+            </div>
+            {excerpt && (
+              <div role="cell" className="flex min-w-0 flex-col gap-2">
+                <span className="flex items-baseline gap-2">
+                  <span className="label text-muted-foreground">Code</span>
+                  {location && (
+                    <span className="mono truncate text-[11px] text-muted-foreground">
+                      {location}
+                    </span>
                   )}
-                  {onDelete && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="hover:text-destructive"
-                      disabled={pending}
-                      title="Deletes this finding; it will not be posted"
-                      onClick={onDelete}
-                    >
-                      Delete
-                      <Kbd>D</Kbd>
-                    </Button>
-                  )}
-                </div>
-              )}
+                </span>
+                <DiffView lines={excerpt.lines} marked={excerpt.marked} />
+              </div>
+            )}
           </div>
           <div role="cell" className="flex min-w-0 flex-col gap-2">
             <span className="label text-muted-foreground">Suggested fix</span>

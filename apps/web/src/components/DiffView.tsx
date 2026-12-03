@@ -17,17 +17,19 @@ const SIGNS: Record<DiffLine["kind"], string> = { hunk: "", add: "+", del: "-", 
  * are shown under the line at their index, as wide as the visible box, so
  * they stay in view while the lines scroll sideways. `tokens` (one array per
  * line) opt into syntax colours: text colour only, never neon, and add/del
- * rows keep their tint.
+ * rows keep their tint. `marked` rows (by index) get a cyan bar on the left.
  */
 export function DiffView({
   lines,
   annotations,
   tokens,
+  marked,
   className,
 }: {
   lines: readonly DiffLine[];
   annotations?: ReadonlyMap<number, ReactNode>;
   tokens?: readonly (readonly SyntaxToken[])[] | undefined;
+  marked?: ReadonlySet<number> | undefined;
   className?: string;
 }) {
   return (
@@ -48,6 +50,7 @@ export function DiffView({
                 className={cn(
                   "grid grid-cols-[48px_16px_minmax(0,1fr)] whitespace-pre",
                   LINE_TONES[line.kind],
+                  marked?.has(i) && "shadow-[inset_2px_0_0_var(--cyan)]",
                 )}
               >
                 <span className="pr-2 text-right text-faint select-none">{line.line ?? ""}</span>

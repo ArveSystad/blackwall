@@ -75,9 +75,24 @@ export interface FindingMerge {
   duplicateIds: string[];
 }
 
+/** Indents every line after the first, except blank ones, so it stays inside a `- ` list item. */
+function continueListItem(text: string): string {
+  return text.replace(/\n(?=[^\n])/g, "\n  ");
+}
+
+/**
+ * A duplicate as one list item. Multi-line explanations and fixes (paragraphs,
+ * fenced code, diagrams) are indented so they stay inside the item; a
+ * multi-line fix gets its own paragraph.
+ */
 function describeDuplicate(f: Finding): string {
-  const fix = f.suggestedFix ? ` Suggested fix: ${f.suggestedFix}` : "";
-  return `- ${f.title}: ${f.explanation}${fix}`;
+  const fix = f.suggestedFix?.trim();
+  const fixText = !fix
+    ? ""
+    : fix.includes("\n")
+      ? `\n\nSuggested fix:\n\n${fix}`
+      : ` Suggested fix: ${f.suggestedFix}`;
+  return `- ${continueListItem(`${f.title}: ${f.explanation}${fixText}`)}`;
 }
 
 /**

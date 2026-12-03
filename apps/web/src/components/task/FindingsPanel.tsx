@@ -1,6 +1,7 @@
 import {
   SEVERITIES,
   agentCliFor,
+  type BranchDiff,
   isGatingSeverity,
   type Finding,
   type FindingOverride,
@@ -9,7 +10,7 @@ import {
   type Task,
 } from "@blackwall/shared";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { deleteFinding, overrideFinding } from "../../api";
 import { useAgentLibrary } from "../../hooks";
 import { isPlainKey, isTypingTarget, useWindowKeydown } from "../../keyboard";
@@ -20,6 +21,8 @@ import {
   SEVERITY_LABELS,
   canDeleteFinding,
   canOverrideFinding,
+  findingExcerpt,
+  parseDiff,
   severityCounts,
   sortFindings,
 } from "../../task-view";
@@ -30,20 +33,23 @@ import { ErrorText } from "../ui/field";
 import { SeverityChip } from "../SeverityChip";
 
 /**
- * Review findings: filter by severity or gating, expand one for why and the
- * suggested fix, and, in a work task, force fix / force ignore it (F / I on the
- * open row). At review triage, unfixed findings can be deleted (D) so they are
+ * Review findings: filter by severity or gating, expand one for why, the code
+ * it points at (cut from `branchDiff`) and the suggested fix, and, in a work
+ * task, force fix / force ignore it (F / I on the open row). At review triage, unfixed findings can be deleted (D) so they are
  * not posted. Fixed findings fold into a collapsed list below the open ones.
  */
 export function FindingsPanel({
   task,
   findings,
   steps = [],
+  branchDiff,
 }: {
   task: Task;
   findings: readonly Finding[];
   /** The latest run's steps, for the CLI each reviewer ran on. */
   steps?: readonly Step[];
+  /** The branch's diff, for the code each finding points at; none without a worktree. */
+  branchDiff?: BranchDiff | null | undefined;
 }) {
   const queryClient = useQueryClient();
   const agentMap = useAgentLibrary();
@@ -55,6 +61,7 @@ export function FindingsPanel({
   const [showFixed, setShowFixed] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const diffFiles = useMemo(() => (branchDiff ? parseDiff(branchDiff.diff) : []), [branchDiff]);
 
   const counts = severityCounts(findings);
   const shown = sortFindings(
@@ -151,6 +158,7 @@ export function FindingsPanel({
         cli={cli}
         envNames={cli ? cliEnvNames(repo, cli) : []}
         expanded={expanded === finding.id}
+        excerpt={expanded === finding.id ? findingExcerpt(diffFiles, finding) : null}
         pending={pending === finding.id}
         onToggle={() => setExpanded((id) => (id === finding.id ? null : finding.id))}
         onOverride={overridable ? (status) => void override(finding, status) : undefined}

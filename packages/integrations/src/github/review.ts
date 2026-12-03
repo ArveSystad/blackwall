@@ -150,6 +150,14 @@ function place(
   };
 }
 
+/**
+ * Text for a `- ` list item: trimmed, every line after the first indented two
+ * spaces (blank ones left empty) so paragraphs and fences stay in the item.
+ */
+function listItemBody(text: string): string {
+  return text.trim().replace(/\n(?=[^\n])/g, "\n  ");
+}
+
 export interface ReviewPayloadOptions {
   /** The PR's unified diff; findings are placed on its new-side lines. */
   diff: string;
@@ -188,12 +196,15 @@ export function buildReviewPayload(
       const body = renderFindingComment(finding);
       comments.push({ ...placed, body: own && signUserComment ? signUserComment(body) : body });
     } else if (own) {
-      general.push(
-        `- **[${finding.severity}]**${location(finding)}: ${finding.explanation.trim()} — _posted by an actual human being_`,
-      );
+      const text = listItemBody(finding.explanation);
+      // On its own paragraph when multi-line, so it never lands on a closing fence.
+      const signature = text.includes("\n")
+        ? "\n\n  _posted by an actual human being_"
+        : " — _posted by an actual human being_";
+      general.push(`- **[${finding.severity}]**${location(finding)}: ${text}${signature}`);
     } else {
       general.push(
-        `- **[${finding.severity}] ${finding.title}**${location(finding)}: ${finding.explanation.trim()}`,
+        `- **[${finding.severity}] ${finding.title}**${location(finding)}: ${listItemBody(finding.explanation)}`,
       );
     }
   }

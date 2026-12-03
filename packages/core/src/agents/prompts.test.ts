@@ -163,6 +163,14 @@ describe("buildSystemPrompt", () => {
   it("says when no tags are defined", () => {
     expect(findingsContract([])).toContain("(none defined)");
   });
+
+  it("allows a Mermaid diagram in explanations and asks for changed-line locations", () => {
+    const contract = findingsContract([]);
+    expect(contract).toContain("The `explanation` is markdown.");
+    expect(contract).toContain("```mermaid");
+    expect(contract).toContain("Never use SVG");
+    expect(contract).toContain("`lineStart` and `lineEnd` must be null");
+  });
 });
 
 describe("missingPlanSections", () => {

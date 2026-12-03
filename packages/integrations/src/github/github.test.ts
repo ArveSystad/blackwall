@@ -1438,6 +1438,37 @@ describe("review payloads", () => {
     expect(signed.body).toBe(payload.body);
   });
 
+  it("indents multi-line general findings so fences stay inside their bullet", () => {
+    const explanation = "Two writers race.\n\n```mermaid\nflowchart LR\n  a --> b\n```\n";
+    const reviewer = finding({ severity: "critical", title: "Race", explanation });
+    const mine = {
+      ...finding({ severity: "high", title: "Mine", explanation }),
+      stepId: null,
+      reviewerAgentId: null,
+    };
+    const payload = buildReviewPayload([reviewer, mine], { diff: DIFF });
+    expect(payload.body).toBe(
+      [
+        "Findings:",
+        "",
+        "- **[critical] Race**: Two writers race.",
+        "",
+        "  ```mermaid",
+        "  flowchart LR",
+        "    a --> b",
+        "  ```",
+        "- **[high]**: Two writers race.",
+        "",
+        "  ```mermaid",
+        "  flowchart LR",
+        "    a --> b",
+        "  ```",
+        "",
+        "  _posted by an actual human being_",
+      ].join("\n"),
+    );
+  });
+
   it("posts the payload as a review", async () => {
     const fetchImpl = vi.fn<typeof fetch>(() =>
       Promise.resolve(json('{"id":77,"html_url":"https://acme.ghe.com/acme/shop/pull/42"}')),

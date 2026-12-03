@@ -331,7 +331,14 @@ function TaskScreen({ task }: { task: Task }) {
           />
         );
       case "findings":
-        return <FindingsPanel task={task} findings={data.visibleFindings} steps={data.steps} />;
+        return (
+          <FindingsPanel
+            task={task}
+            findings={data.visibleFindings}
+            steps={data.steps}
+            branchDiff={data.branchDiff.data}
+          />
+        );
       case "diff":
         return (
           <DiffPanel

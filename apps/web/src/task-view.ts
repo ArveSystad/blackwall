@@ -1221,6 +1221,70 @@ export function findingsOffDiff(
   return findings.filter((f) => f.file === null || !paths.has(normalizeFindingPath(f.file))).length;
 }
 
+/** Lines of context an excerpt keeps around a finding's lines, within their hunk. */
+export const EXCERPT_CONTEXT = 3;
+/** The most lines a finding's excerpt shows, hunk headers included. */
+export const EXCERPT_MAX_LINES = 60;
+
+/** The code a finding points at, cut from the branch diff. */
+export interface FindingExcerpt {
+  /** Each touched hunk's header, then its slice around the finding's lines. */
+  lines: DiffLine[];
+  /** Indices in `lines` of the finding's own lines. */
+  marked: Set<number>;
+}
+
+/**
+ * The diff around the lines a finding points at, for showing next to it.
+ * Like `inlineFindings`, only added and context lines match its range;
+ * deleted lines carry old-file numbers. Each hunk with a match gives its
+ * header and the lines from `EXCERPT_CONTEXT` before its first match to as
+ * many after its last, clamped to the hunk and keeping deleted lines in
+ * between; the whole stops at `EXCERPT_MAX_LINES`. Null when the finding has
+ * no file or line, its file or lines are not in the diff, or it is fixed (the
+ * diff then holds the fix, which no longer matches the reported lines).
+ */
+export function findingExcerpt(
+  files: readonly Pick<DiffFile, "path" | "lines">[],
+  finding: Pick<Finding, "file" | "lineStart" | "lineEnd" | "status">,
+): FindingExcerpt | null {
+  if (finding.status === "fixed" || finding.file === null || finding.lineStart === null) {
+    return null;
+  }
+  const path = normalizeFindingPath(finding.file);
+  const file = files.find((f) => normalizeFindingPath(f.path) === path);
+  if (!file) return null;
+  const start = finding.lineStart;
+  const end = finding.lineEnd ?? finding.lineStart;
+  const matches = (l: DiffLine) =>
+    (l.kind === "add" || l.kind === "ctx") && l.line !== null && l.line >= start && l.line <= end;
+
+  const lines: DiffLine[] = [];
+  const marked = new Set<number>();
+  const hunkStarts = file.lines.flatMap((l, i) => (l.kind === "hunk" ? [i] : []));
+  for (const [h, headerIndex] of hunkStarts.entries()) {
+    const bodyStart = headerIndex + 1;
+    const bodyEnd = hunkStarts[h + 1] ?? file.lines.length;
+    const body = file.lines.slice(bodyStart, bodyEnd);
+    const first = body.findIndex(matches);
+    if (first === -1) continue;
+    const last = body.findLastIndex(matches);
+    const from = Math.max(0, first - EXCERPT_CONTEXT);
+    const to = Math.min(body.length, last + EXCERPT_CONTEXT + 1);
+    lines.push(file.lines[headerIndex]!);
+    for (const line of body.slice(from, to)) {
+      if (matches(line)) marked.add(lines.length);
+      lines.push(line);
+    }
+  }
+  if (lines.length === 0) return null;
+  if (lines.length > EXCERPT_MAX_LINES) {
+    lines.length = EXCERPT_MAX_LINES;
+    for (const i of marked) if (i >= EXCERPT_MAX_LINES) marked.delete(i);
+  }
+  return { lines, marked };
+}
+
 /**
  * The PR's review threads on a hunk, oldest first: a current thread when one
  * of its lines is on the hunk's side (added and context lines for `RIGHT`,

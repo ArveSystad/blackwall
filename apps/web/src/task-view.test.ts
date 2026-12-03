@@ -49,6 +49,8 @@ import {
   hunkFindings,
   hunkThreads,
   inlineFindings,
+  findingExcerpt,
+  EXCERPT_MAX_LINES,
   isBlocking,
   isNewTaskDraftEmpty,
   isOutbound,
@@ -526,6 +528,108 @@ describe("inlineFindings", () => {
     const { fileLevel, afterLine } = inlineFindings(file!, [low, lowFile, critical, highFile]);
     expect(afterLine.get(4)).toEqual([critical, low]);
     expect(fileLevel).toEqual([highFile, lowFile]);
+  });
+});
+
+describe("findingExcerpt", () => {
+  const numbered = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => ` line ${from + i}`);
+  // Hunk 1 (index 0): ctx 1–5, del 6 (old), add 6, ctx 7–11. Hunk 2 (index 13): ctx 50–55.
+  const files = parseDiff(
+    [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,11 +1,11 @@",
+      ...numbered(1, 5),
+      "-old 6",
+      "+new 6",
+      ...numbered(7, 5),
+      "@@ -50,6 +50,6 @@",
+      ...numbered(50, 6),
+    ].join("\n"),
+  );
+  const texts = (e: ReturnType<typeof findingExcerpt>) => e?.lines.map((l) => l.text);
+
+  it("is null without a file or line, off the diff, on deleted lines only, or when fixed", () => {
+    expect(findingExcerpt(files, finding({ file: null, lineStart: 6 }))).toBeNull();
+    expect(findingExcerpt(files, finding({ file: "src/a.ts", lineStart: null }))).toBeNull();
+    expect(findingExcerpt(files, finding({ file: "src/b.ts", lineStart: 6 }))).toBeNull();
+    expect(findingExcerpt(files, finding({ file: "src/a.ts", lineStart: 30 }))).toBeNull();
+    const deletedOnly = parseDiff(
+      ["diff --git a/x b/x", "--- a/x", "+++ b/x", "@@ -5,2 +5,0 @@", "-a", "-b"].join("\n"),
+    );
+    expect(findingExcerpt(deletedOnly, finding({ file: "x", lineStart: 5 }))).toBeNull();
+    expect(
+      findingExcerpt(files, finding({ file: "src/a.ts", lineStart: 6, status: "fixed" })),
+    ).toBeNull();
+  });
+
+  it("gives the hunk header and context around a line, keeping deleted lines", () => {
+    const excerpt = findingExcerpt(files, finding({ file: "src/a.ts", lineStart: 6 }));
+    expect(texts(excerpt)).toEqual([
+      "@@ -1,11 +1,11 @@",
+      "line 4",
+      "line 5",
+      "old 6",
+      "new 6",
+      "line 7",
+      "line 8",
+      "line 9",
+    ]);
+    expect([...excerpt!.marked]).toEqual([4]);
+  });
+
+  it("clamps the context at the hunk's edges", () => {
+    const excerpt = findingExcerpt(files, finding({ file: "src/a.ts", lineStart: 1, lineEnd: 2 }));
+    expect(texts(excerpt)).toEqual([
+      "@@ -1,11 +1,11 @@",
+      "line 1",
+      "line 2",
+      "line 3",
+      "line 4",
+      "line 5",
+    ]);
+    expect([...excerpt!.marked]).toEqual([1, 2]);
+    const end = findingExcerpt(files, finding({ file: "src/a.ts", lineStart: 55 }));
+    expect(texts(end)).toEqual(["@@ -50,6 +50,6 @@", "line 52", "line 53", "line 54", "line 55"]);
+  });
+
+  it("gives a slice of each hunk a range spans, each with its header", () => {
+    const excerpt = findingExcerpt(
+      files,
+      finding({ file: "src/a.ts", lineStart: 11, lineEnd: 50 }),
+    );
+    expect(texts(excerpt)).toEqual([
+      "@@ -1,11 +1,11 @@",
+      "line 8",
+      "line 9",
+      "line 10",
+      "line 11",
+      "@@ -50,6 +50,6 @@",
+      "line 50",
+      "line 51",
+      "line 52",
+      "line 53",
+    ]);
+    expect([...excerpt!.marked]).toEqual([4, 6]);
+  });
+
+  it("normalizes the finding's path", () => {
+    for (const file of ["./src/a.ts", "src\\a.ts"]) {
+      expect(findingExcerpt(files, finding({ file, lineStart: 6 }))).not.toBeNull();
+    }
+  });
+
+  it("stops at the line limit", () => {
+    const long = parseDiff(
+      ["diff --git a/x b/x", "--- a/x", "+++ b/x", "@@ -1,100 +1,100 @@", ...numbered(1, 100)].join(
+        "\n",
+      ),
+    );
+    const excerpt = findingExcerpt(long, finding({ file: "x", lineStart: 1, lineEnd: 100 }));
+    expect(excerpt!.lines).toHaveLength(EXCERPT_MAX_LINES);
+    expect(Math.max(...excerpt!.marked)).toBe(EXCERPT_MAX_LINES - 1);
   });
 });
 
