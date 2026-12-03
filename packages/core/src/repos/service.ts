@@ -4,11 +4,13 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from "node:pat
 import {
   DEFAULT_BRANCH,
   mergeCliEnv,
+  remoteKey,
   remoteRepoSlug,
   repoCliEnvChangeSchema,
   type RepoCliEnvChange,
   renamedRemoteUrl,
   renamedRepoPath,
+  repoRelocateInputSchema,
   repoRenameInputSchema,
   reorderReposInputSchema,
   repoInputSchema,
@@ -73,7 +75,8 @@ export class RepoInUseError extends Error {
 
 /**
  * A registered repo's folder is gone. The repo has been removed from the
- * registry unless tasks still reference it (`removed` is then false).
+ * registry unless something hangs off it, such as tasks or notes (`removed` is
+ * then false and the user can point it at its new folder).
  */
 export class StaleRepoError extends Error {
   constructor(
@@ -83,7 +86,7 @@ export class StaleRepoError extends Error {
     super(
       removed
         ? `${repo.name} no longer exists at ${repo.path} and was removed from the registry`
-        : `${repo.name} no longer exists at ${repo.path}; delete its tasks to remove it`,
+        : `${repo.name} no longer exists at ${repo.path}; set its new path in Settings › Repositories, or remove it`,
     );
     this.name = "StaleRepoError";
   }
@@ -308,13 +311,14 @@ export function createRepoService({
 
   /**
    * The repo, if its folder still exists. A repo whose folder is gone is removed
-   * from the registry (when no task references it and no rename of it is
-   * running or awaiting a retry) and `StaleRepoError` is thrown.
+   * from the registry (when no task, note, backlog item, chat or Discover
+   * conversation references it and no rename or relocate of it is running or
+   * awaiting a retry) and `StaleRepoError` is thrown.
    */
   function use(id: string): Repo {
     const repo = existing(id);
     if (existsSync(repo.path)) return repo;
-    const removable = !repos.hasTasks(id) && !rename?.locks.isRenaming(id);
+    const removable = !repos.hasData(id) && !rename?.locks.isRenaming(id);
     if (removable) remove(id);
     throw new StaleRepoError(repo, removable);
   }
@@ -438,38 +442,115 @@ export function createRepoService({
     try {
       const existingWorktrees = worktrees.filter((path) => existsSync(path));
       if (existingWorktrees.length > 0) await repairWorktrees(newPath, existingWorktrees);
-      const remoteUrl = newOrigin;
-      const saved = options.transaction(() => {
-        const tasks = options.tasks
-          .list()
-          .filter(
-            (task) =>
-              task.repoId === repo.id &&
-              task.worktreePath !== null &&
-              (task.worktreePath === oldPath || isUnder(task.worktreePath, oldWorktrees)),
-          )
-          .map((task) =>
-            options.tasks.update(task.id, {
-              // In-repo tasks work in the repo's own folder.
-              worktreePath:
-                task.worktreePath === oldPath
-                  ? newPath
-                  : movedPath(task.worktreePath!, oldWorktrees, newWorktrees),
-            }),
-          );
-        const updated = repos.update(repo.id, {
-          path: newPath,
-          remoteUrl,
-          connectionId: connectionIdFor(remoteUrl),
-          ...(repo.name === basename(oldPath) ? { name } : {}),
-        });
-        return { tasks, repo: updated };
+      const saved = moveRecords(options, repo, oldPath, newPath, {
+        remoteUrl: newOrigin,
+        ...(repo.name === basename(oldPath) ? { name } : {}),
       });
       completed.push("records");
       return { ...result(null, saved.repo), tasks: saved.tasks };
     } catch (error) {
       return result({ step: "records", message: stepMessage("records", error) });
     }
+  }
+
+  /**
+   * Points the repo's records at `newPath` in one transaction: tasks working
+   * in the old folder or under its `<repo>.worktrees` follow it, and the repo
+   * gets the new path, `patch` and the connection for its remote.
+   */
+  function moveRecords(
+    options: RepoRenameOptions,
+    repo: Repo,
+    oldPath: string,
+    newPath: string,
+    patch: { remoteUrl: string | null; name?: string },
+  ): { repo: Repo; tasks: Task[] } {
+    const oldWorktrees = worktreesRootOf(oldPath);
+    const newWorktrees = worktreesRootOf(newPath);
+    return options.transaction(() => {
+      const tasks = options.tasks
+        .list()
+        .filter(
+          (task) =>
+            task.repoId === repo.id &&
+            task.worktreePath !== null &&
+            (task.worktreePath === oldPath || isUnder(task.worktreePath, oldWorktrees)),
+        )
+        .map((task) =>
+          options.tasks.update(task.id, {
+            // In-repo tasks work in the repo's own folder.
+            worktreePath:
+              task.worktreePath === oldPath
+                ? newPath
+                : movedPath(task.worktreePath!, oldWorktrees, newWorktrees),
+          }),
+        );
+      const updated = repos.update(repo.id, {
+        ...patch,
+        path: newPath,
+        connectionId: connectionIdFor(patch.remoteUrl),
+      });
+      return { tasks, repo: updated };
+    });
+  }
+
+  /** The checks and moves of `relocate`, run once the lock is held and the repo is idle. */
+  async function relocateTo(
+    options: RepoRenameOptions,
+    repo: Repo,
+    requested: string,
+  ): Promise<{ repo: Repo; tasks: Task[] }> {
+    const fsRename = options.fsRename ?? renameFolder;
+    const oldPath = repo.path;
+    const newPath = await canonicalFolder(requested);
+    const kind = await gitDirKind(newPath);
+    if (kind === "none") throw new InvalidRepoError(`${newPath} is not the root of a git repo`);
+    if (kind === "worktree") {
+      throw new InvalidRepoError(`${newPath} is a git worktree; register its main repo instead`);
+    }
+    const taken = repos
+      .list()
+      .find(
+        (other) =>
+          other.id !== repo.id &&
+          (samePath(other.path, newPath) || samePath(worktreesRootOf(other.path), newPath)),
+      );
+    if (taken) throw new InvalidRepoError(`${newPath} is already registered as ${taken.name}`);
+
+    // A case-only rename on Windows leaves the old path pointing at the same folder.
+    const sameAsOld = samePath(oldPath, newPath) || (await sameFolder(oldPath, newPath));
+    if (sameAsOld && oldPath === newPath) throw new InvalidRepoError("Already at that path");
+    if (!sameAsOld && existsSync(oldPath)) {
+      throw new InvalidRepoError(`${oldPath} still exists; move or rename it first`);
+    }
+
+    const newOrigin = await readOriginRemote(newPath);
+    const oldKey = remoteKey(repo.remoteUrl);
+    const newKey = remoteKey(newOrigin);
+    if (oldKey && newKey && oldKey !== newKey) {
+      throw new InvalidRepoError(`${newPath} has origin ${newOrigin}, not ${repo.remoteUrl}`);
+    }
+
+    const oldWorktrees = worktreesRootOf(oldPath);
+    const newWorktrees = worktreesRootOf(newPath);
+    if (
+      existsSync(oldWorktrees) &&
+      existsSync(newWorktrees) &&
+      !(await sameFolder(oldWorktrees, newWorktrees))
+    ) {
+      throw new InvalidRepoError(`${newWorktrees} already exists`);
+    }
+    await moveFolder(fsRename, oldWorktrees, newWorktrees);
+    // Worktrees the user deleted by hand are left for git to prune.
+    const worktrees = (await listWorktreePaths(newPath))
+      .map((path) => movedPath(resolve(path), oldWorktrees, newWorktrees))
+      .filter((path) => existsSync(path));
+    if (worktrees.length > 0) await repairWorktrees(newPath, worktrees);
+
+    return moveRecords(options, repo, oldPath, newPath, {
+      remoteUrl: newOrigin ?? repo.remoteUrl,
+      ...(repo.name === basename(oldPath) ? { name: basename(newPath) } : {}),
+    });
   }
 
   function list(): RepoView[] {
@@ -737,6 +818,30 @@ export function createRepoService({
         release();
       }
     },
+
+    /**
+     * Points the repo at the folder the user moved or renamed it to, keeping
+     * its id and so its notes, backlog, chats, tasks and settings. Moves the
+     * `<repo>.worktrees` sibling along when it is still next to the old
+     * folder, repairs git's worktree links and updates the tasks' paths. Holds
+     * the rename lock throughout; every check and folder move happens before
+     * any record changes. Supersedes a rename that stopped partway.
+     */
+    async relocate(id: string, path: string): Promise<{ repo: Repo; tasks: Task[] }> {
+      if (!rename) throw new InvalidRepoError("Changing a repo's path is not available");
+      const parsed = repoRelocateInputSchema.safeParse({ path });
+      if (!parsed.success) throw invalid(parsed.error);
+      const repo = existing(id);
+      const release = rename.locks.hold(id, repo.name);
+      try {
+        assertRenameIdle(rename, repo);
+        const moved = await relocateTo(rename, repo, parsed.data.path);
+        rename.locks.clearPartial(id);
+        return moved;
+      } finally {
+        release();
+      }
+    },
   };
 }
 
@@ -784,6 +889,11 @@ async function moveFolder(
     await fsRename(from, to);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EXDEV") {
+      throw new RepoRenameStepError(
+        `${from} is on another drive; move it next to ${to} yourself, then retry`,
+      );
+    }
     if (code === "EBUSY" || code === "EPERM" || code === "EACCES") {
       throw new RepoRenameStepError(
         `${from} is in use (close editors, terminals and running chats open in it) and retry`,

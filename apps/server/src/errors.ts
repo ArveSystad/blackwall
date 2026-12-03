@@ -24,6 +24,7 @@ import {
   RepoInUseError,
   RepoNotFoundError,
   RepoPushError,
+  RepoRenameStepError,
   SecretStoreError,
   StaleRepoError,
   TaskNotFoundError,
@@ -93,6 +94,7 @@ export function errorResponse(error: unknown, c: Context) {
     error instanceof RepoInUseError ||
     error instanceof RepoBusyError ||
     error instanceof RepoCommitError ||
+    error instanceof RepoRenameStepError ||
     error instanceof TaskStateError ||
     error instanceof DataImportBusyError ||
     error instanceof DataImportDecisionsError ||

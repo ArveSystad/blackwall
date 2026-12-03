@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,6 +15,7 @@ import { copySeedRepo, copySeedRepoWithOrigin, openTestDatabase } from "@blackwa
 import {
   STALE_REPO_STATUS,
   cliCheckResultSchema,
+  repoRelocateResultSchema,
   repoRenameResultSchema,
   repoScanResultSchema,
   repoSchema,
@@ -584,6 +585,140 @@ describe("repo rename route", () => {
     const moved = repositories.tasks.get(task!.id)!;
     expect(moved.worktreePath).toBe(join(root, "shop.worktrees", task!.id));
     expect(events).toEqual([{ type: "task.upserted", payload: { task: moved } }]);
+  });
+});
+
+describe("repo relocate route", () => {
+  let relocateApp: Hono;
+  let repositories: ReturnType<typeof createRepositories>;
+  let events: ServerEvent[];
+
+  /** The routes over a rename service whose folder moves go through `fsRename`. */
+  function build(fsRename?: (from: string, to: string) => Promise<void>): Hono {
+    const tokens = createConnectionTokens({
+      store: createMemorySecretStore(),
+      connections: repositories.connections,
+      env: {},
+    });
+    const connections = createConnectionService({ connections: repositories.connections, tokens });
+    const repos = createRepoService({
+      repos: repositories.repos,
+      connections,
+      rename: {
+        tasks: repositories.tasks,
+        transaction: repositories.transaction,
+        busyTaskIds: () => [],
+        backfillRunning: () => false,
+        locks: createRepoRenameLocks(),
+        github: {
+          currentName: () => Promise.resolve("app"),
+          renameRepo: () => Promise.resolve(),
+        },
+        ...(fsRename ? { fsRename } : {}),
+      },
+    });
+    return new Hono()
+      .onError(errorResponse)
+      .route("/api/repos", repoRoutes(repos, { broadcast: (event) => events.push(event) }));
+  }
+
+  beforeEach(() => {
+    events = [];
+    repositories = createRepositories(opened.db);
+    repositories.connections.create({
+      name: "github.com",
+      kind: "github",
+      baseUrl: "https://github.com",
+    });
+    relocateApp = build();
+  });
+
+  function relocate(id: string, body: unknown) {
+    return relocateApp.request(`http://localhost/api/repos/${id}/relocate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  async function registered(withTask: boolean) {
+    const path = gitRepo("app");
+    git(path, "remote", "add", "origin", "git@github.com:acme/app.git");
+    git(path, "config", "user.name", "Test");
+    git(path, "config", "user.email", "test@example.com");
+    git(path, "config", "commit.gpgsign", "false");
+    commit(path, "README.md");
+    const repo = repositories.repos.create({
+      path,
+      name: "app",
+      remoteUrl: "git@github.com:acme/app.git",
+    });
+    if (!withTask) return { repo, task: undefined };
+    const task = repositories.tasks.create({
+      title: "t1",
+      origin: { kind: "free-text" },
+      repoId: repo.id,
+    });
+    const worktree = join(root, "app.worktrees", task.id);
+    git(path, "worktree", "add", "--quiet", "-b", `task-${task.id}`, worktree);
+    const ready = repositories.tasks.update(task.id, {
+      worktreePath: worktree,
+      status: "needs-you",
+    });
+    return { repo, task: ready };
+  }
+
+  it("rejects a missing or blank path", async () => {
+    const { repo } = await registered(false);
+    expect((await relocate(repo.id, {})).status).toBe(400);
+    expect((await relocate(repo.id, { path: "" })).status).toBe(400);
+    expect(events).toEqual([]);
+  });
+
+  it("points the repo at the folder the user moved, moves its worktrees and broadcasts moved tasks", async () => {
+    const { repo, task } = await registered(true);
+    renameSync(join(root, "app"), join(root, "shop"));
+    const res = await relocate(repo.id, { path: join(root, "shop") });
+    expect(res.status).toBe(200);
+    const result = repoRelocateResultSchema.parse(await res.json());
+    expect(result.repo).toMatchObject({ name: "shop", path: join(root, "shop") });
+    const moved = repositories.tasks.get(task!.id)!;
+    expect(moved.worktreePath).toBe(join(root, "shop.worktrees", task!.id));
+    expect(events).toEqual([{ type: "task.upserted", payload: { task: moved } }]);
+  });
+
+  it("is a conflict while a task in the repo runs", async () => {
+    const { repo, task } = await registered(true);
+    repositories.tasks.update(task!.id, { status: "running" });
+    renameSync(join(root, "app"), join(root, "shop"));
+    const res = await relocate(repo.id, { path: join(root, "shop") });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("t1");
+    expect(events).toEqual([]);
+  });
+
+  it("is a conflict with a hint when the worktrees cannot move to another drive", async () => {
+    const { repo, task } = await registered(true);
+    renameSync(join(root, "app"), join(root, "shop"));
+    relocateApp = build(async () => {
+      throw Object.assign(new Error("x"), { code: "EXDEV" });
+    });
+    const res = await relocate(repo.id, { path: join(root, "shop") });
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toContain("another drive");
+    expect(repositories.tasks.get(task!.id)!.worktreePath).toBe(
+      join(root, "app.worktrees", task!.id),
+    );
+    expect(events).toEqual([]);
+  });
+
+  it("is a bad request while the old folder still exists", async () => {
+    const { repo } = await registered(false);
+    const other = gitRepo("other");
+    const res = await relocate(repo.id, { path: other });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain("still exists");
+    expect(events).toEqual([]);
   });
 });
 

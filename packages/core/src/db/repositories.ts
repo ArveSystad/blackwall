@@ -177,6 +177,46 @@ export function createReposRepository(db: Db) {
         undefined
       );
     },
+    /**
+     * Whether anything the user would lose hangs off the repo: a task, memory
+     * note, backlog item, chat message, or a Discover conversation listing it.
+     */
+    hasData(id: string): boolean {
+      const found: (() => { id: string } | undefined)[] = [
+        () => db.select({ id: tasks.id }).from(tasks).where(eq(tasks.repoId, id)).limit(1).get(),
+        () =>
+          db
+            .select({ id: memories.id })
+            .from(memories)
+            .where(eq(memories.repoId, id))
+            .limit(1)
+            .get(),
+        () =>
+          db
+            .select({ id: backlogItems.id })
+            .from(backlogItems)
+            .where(eq(backlogItems.repoId, id))
+            .limit(1)
+            .get(),
+        () =>
+          db
+            .select({ id: chatMessages.id })
+            .from(chatMessages)
+            .where(eq(chatMessages.repoId, id))
+            .limit(1)
+            .get(),
+        () =>
+          db
+            .select({ id: explorations.id })
+            .from(explorations)
+            .where(
+              sql`exists (select 1 from json_each(${explorations.repoIds}) where value = ${id})`,
+            )
+            .limit(1)
+            .get(),
+      ];
+      return found.some((query) => query() !== undefined);
+    },
     delete(id: string): void {
       db.delete(repos).where(eq(repos.id, id)).run();
     },

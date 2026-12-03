@@ -1,6 +1,12 @@
 import type { ConnectionView } from "@blackwall/shared";
 import { describe, expect, it } from "vitest";
-import { renameDisabledReason, renamePreview, sessionResetTasks, stepStates } from "./repo-rename";
+import {
+  relocateDisabledReason,
+  renameDisabledReason,
+  renamePreview,
+  sessionResetTasks,
+  stepStates,
+} from "./repo-rename";
 import { makeRepo, makeTask } from "./test-fixtures";
 
 const connection = { id: "c1", kind: "github", name: "github.com" } as ConnectionView;
@@ -109,5 +115,26 @@ describe("sessionResetTasks", () => {
     expect(
       sessionResetTasks(repo, [paused, failed, interrupted, done, elsewhere, sibling, none]),
     ).toEqual([paused, failed, interrupted]);
+  });
+});
+
+describe("relocateDisabledReason", () => {
+  it("is free for a missing folder and blocked by busy tasks or unsaved changes", () => {
+    const missing = makeRepo({ exists: false });
+    expect(relocateDisabledReason(missing, [], false)).toBeNull();
+    expect(relocateDisabledReason(makeRepo(), [], false)).toBeNull();
+    for (const task of [
+      makeTask({ repoId: "r1", status: "queued" }),
+      makeTask({ repoId: "r1", status: "running" }),
+      makeTask({ repoId: "r1", status: "needs-you", delivering: true }),
+    ]) {
+      expect(relocateDisabledReason(missing, [task], false)).toBe(
+        "A task in this repo is queued, running or delivering",
+      );
+    }
+    expect(
+      relocateDisabledReason(missing, [makeTask({ repoId: "r2", status: "running" })], false),
+    ).toBeNull();
+    expect(relocateDisabledReason(missing, [], true)).toBe("Save or discard your changes first");
   });
 });

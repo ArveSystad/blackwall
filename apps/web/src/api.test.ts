@@ -10,12 +10,14 @@ import {
   listConnections,
   listMemories,
   memoryBackfillStatus,
+  relocateRepo,
   sendVoiceCommand,
   socketUrl,
   startMemoryBackfill,
   transcribeVoice,
   updateMemory,
 } from "./api";
+import { makeRepo } from "./test-fixtures";
 import { VOICE_CLIENT_ID } from "./voice";
 
 describe("socketUrl", () => {
@@ -246,5 +248,22 @@ describe("request bodies", () => {
     const [path, init] = fetch.mock.calls[1]!;
     expect(path).toBe("/api/repos/r1/memories/backfill");
     expect(init?.method).toBe("POST");
+  });
+});
+
+describe("relocateRepo", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("posts the new path and resolves to the moved repo", async () => {
+    const repo = makeRepo({ path: "/code/moved/app" });
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(new Response(JSON.stringify({ repo })));
+    vi.stubGlobal("fetch", fetch);
+    expect((await relocateRepo("r1", "/code/moved/app")).path).toBe("/code/moved/app");
+    const [path, init] = fetch.mock.calls[0]!;
+    expect(path).toBe("/api/repos/r1/relocate");
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBe(JSON.stringify({ path: "/code/moved/app" }));
   });
 });

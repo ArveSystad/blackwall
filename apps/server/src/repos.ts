@@ -5,6 +5,7 @@ import {
   repoCliEnvChangeSchema,
   repoCommitInputSchema,
   repoInputSchema,
+  repoRelocateInputSchema,
   repoRenameInputSchema,
   repoScanInputSchema,
   repoUpdateSchema,
@@ -13,6 +14,7 @@ import {
   type Repo,
   type RepoCommitResult,
   type RepoFile,
+  type RepoRelocateResult,
   type RepoRenameResult,
   type RepoScanResult,
   type RepoSync,
@@ -167,6 +169,19 @@ export function repoRoutes(
     const { result, tasks } = await repos.rename(c.req.param("id"), input.data.name);
     for (const task of tasks) broadcast({ type: "task.upserted", payload: { task } });
     return c.json<RepoRenameResult>(result);
+  });
+
+  /**
+   * Points the repo at the folder the user moved or renamed it to; its
+   * `<repo>.worktrees` follows when still next to the old folder. Each task
+   * whose worktree moved is broadcast. A folder that can't be moved is a 409.
+   */
+  routes.post("/:id/relocate", async (c) => {
+    const input = repoRelocateInputSchema.safeParse(await readJson(c));
+    if (!input.success) return badRequest(c, input.error.issues);
+    const { repo, tasks } = await repos.relocate(c.req.param("id"), input.data.path);
+    for (const task of tasks) broadcast({ type: "task.upserted", payload: { task } });
+    return c.json<RepoRelocateResult>({ repo });
   });
 
   return routes;

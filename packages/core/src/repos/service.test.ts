@@ -20,6 +20,7 @@ import {
   RepoInUseError,
   RepoNotFoundError,
   RepoPushError,
+  RepoRenameStepError,
   StaleRepoError,
   checkReferenceRepoIds,
   createRepoService,
@@ -229,6 +230,32 @@ describe("repo service", () => {
     expect(() => service.use(repo.id)).toThrow(StaleRepoError);
     expect(service.list()).toHaveLength(1);
     expect(() => service.delete(repo.id)).toThrow(RepoInUseError);
+  });
+
+  it("keeps a stale repo with notes, backlog, chats or Discover conversations", async () => {
+    const seeds: ((repoId: string) => void)[] = [
+      (repoId) => r.memories.create({ repoId, kind: "convention", text: "Use pnpm" }),
+      (repoId) => r.backlogItems.insert({ repoId, title: "Later", origin: { kind: "free-text" } }),
+      (repoId) => r.chatMessages.insert({ repoId, taskId: null, role: "user", text: "hi" }),
+      (repoId) => r.explorations.insert({ title: "Explore", repoIds: ["other", repoId] }),
+    ];
+    for (const [index, seed] of seeds.entries()) {
+      const path = gitRepo([`app${index}`]);
+      const repo = await service.add({ path });
+      seed(repo.id);
+      rmSync(path, { recursive: true, force: true });
+      const error = (() => {
+        try {
+          service.use(repo.id);
+        } catch (e) {
+          return e;
+        }
+      })();
+      expect(error).toBeInstanceOf(StaleRepoError);
+      expect(error).toMatchObject({ removed: false });
+      expect((error as Error).message).toContain("set its new path in Settings");
+      expect(service.get(repo.id)).toBeDefined();
+    }
   });
 
   it("updates names and check commands, refreshes remotes and deletes", async () => {
@@ -871,6 +898,141 @@ describe("rename", () => {
     await expect(renamer().rename(repo.id, "shop")).rejects.toThrow(MissingCredentialError);
     expect(locks.isHeld(repo.id)).toBe(false);
     expect(existsSync(join(root, "app"))).toBe(true);
+  });
+
+  it("maps a cross-drive folder move to a step error", async () => {
+    const { repo } = await appRepo();
+    const first = await renamer(crossDrive).rename(repo.id, "shop");
+    expect(first.result.failed).toMatchObject({ step: "folder" });
+    expect(first.result.failed?.message).toContain("another drive");
+  });
+
+  /** Moves folders, except that `*.worktrees` lands on another volume. */
+  async function crossDrive(from: string, to: string) {
+    if (from.endsWith(".worktrees")) throw Object.assign(new Error("xdev"), { code: "EXDEV" });
+    await rename(from, to);
+  }
+
+  describe("relocate", () => {
+    it("follows a moved folder, its worktrees and in-repo tasks, keeping the repo's data", async () => {
+      const { path, repo, task } = await appRepo();
+      r.memories.create({ repoId: repo.id, kind: "convention", text: "Use pnpm" });
+      const inRepo = r.tasks.update(
+        r.tasks.create({
+          title: "t2",
+          origin: { kind: "free-text" },
+          repoId: repo.id,
+          inRepo: true,
+        }).id,
+        { worktreePath: path, status: "needs-you" },
+      );
+      locks.markPartial(repo.id, "elsewhere");
+      const newPath = join(root, "moved", "shop");
+      mkdirSync(join(root, "moved"));
+      await rename(path, newPath);
+
+      const { repo: moved, tasks } = await renamer().relocate(repo.id, newPath);
+      const newWorktree = join(root, "moved", "shop.worktrees", task!.id);
+      expect(moved).toMatchObject({
+        id: repo.id,
+        path: newPath,
+        name: "shop",
+        remoteUrl: "git@github.com:acme/app.git",
+        connectionId: repo.connectionId,
+      });
+      expect(repo.connectionId).not.toBeNull();
+      expect(existsSync(join(root, "app.worktrees"))).toBe(false);
+      expect(r.tasks.get(task!.id)?.worktreePath).toBe(newWorktree);
+      expect(r.tasks.get(inRepo.id)?.worktreePath).toBe(newPath);
+      expect(tasks.map((t) => t.id).sort()).toEqual([task!.id, inRepo.id].sort());
+      expect(() => gitOut(newWorktree, "status")).not.toThrow();
+      expect(r.memories.listByRepo(repo.id).map((m) => m.text)).toContain("Use pnpm");
+      expect(locks.isHeld(repo.id)).toBe(false);
+      expect(locks.isRenaming(repo.id)).toBe(false);
+      expect(locks.pendingName(repo.id)).toBeNull();
+    });
+
+    it("keeps a custom name and skips worktrees the user already moved", async () => {
+      const { path, repo, task } = await appRepo();
+      service.update(repo.id, { name: "My app" });
+      const newPath = join(root, "shop");
+      await rename(path, newPath);
+      await rename(join(root, "app.worktrees"), join(root, "shop.worktrees"));
+      const calls: string[] = [];
+      const { repo: moved } = await renamer(async (from, to) => {
+        calls.push(from);
+        await rename(from, to);
+      }).relocate(repo.id, newPath);
+      expect(calls).toEqual([]);
+      expect(moved.name).toBe("My app");
+      const newWorktree = join(root, "shop.worktrees", task!.id);
+      expect(r.tasks.get(task!.id)?.worktreePath).toBe(newWorktree);
+      expect(() => gitOut(newWorktree, "status")).not.toThrow();
+    });
+
+    it("refuses a cross-drive worktrees move without touching records, then succeeds after a manual move", async () => {
+      const { path, repo, task } = await appRepo();
+      const newPath = join(root, "shop");
+      await rename(path, newPath);
+      const error = await renamer(crossDrive)
+        .relocate(repo.id, newPath)
+        .catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(RepoRenameStepError);
+      expect((error as Error).message).toContain("another drive");
+      expect(r.repos.get(repo.id)?.path).toBe(path);
+      expect(r.tasks.get(task!.id)?.worktreePath).toBe(task!.worktreePath);
+      expect(locks.isHeld(repo.id)).toBe(false);
+
+      await rename(join(root, "app.worktrees"), join(root, "shop.worktrees"));
+      const { repo: moved } = await renamer(crossDrive).relocate(repo.id, newPath);
+      expect(moved.path).toBe(newPath);
+      expect(r.tasks.get(task!.id)?.worktreePath).toBe(join(root, "shop.worktrees", task!.id));
+    });
+
+    it("refuses paths that aren't this repo's new home", async () => {
+      const { path, repo } = await appRepo({ withTask: false });
+      const svc = renamer();
+      const other = await service.add({ path: gitRepo(["other"]) });
+      const otherOrigin = gitRepo(["fork"], "git@github.com:someone/else.git");
+      const plain = join(root, "plain");
+      mkdirSync(plain);
+
+      // The old folder is still there.
+      await expect(svc.relocate(repo.id, otherOrigin)).rejects.toThrow(/still exists/);
+      await expect(svc.relocate(repo.id, path)).rejects.toThrow(/Already at that path/);
+
+      const newPath = join(root, "shop");
+      git(path, "worktree", "add", "--quiet", "-b", "side", join(root, "side"));
+      await rename(path, newPath);
+      git(newPath, "worktree", "repair");
+      await expect(svc.relocate(repo.id, plain)).rejects.toThrow(/not the root of a git repo/);
+      await expect(svc.relocate(repo.id, join(root, "side"))).rejects.toThrow(/git worktree/);
+      await expect(svc.relocate(repo.id, other.path)).rejects.toThrow(/already registered/);
+      await expect(svc.relocate(repo.id, otherOrigin)).rejects.toThrow(
+        /has origin git@github.com:someone\/else.git/,
+      );
+      await expect(svc.relocate(repo.id, "relative/path")).rejects.toThrow(InvalidRepoError);
+
+      mkdirSync(join(root, "app.worktrees"));
+      mkdirSync(join(root, "shop.worktrees"));
+      await expect(svc.relocate(repo.id, newPath)).rejects.toThrow(/already exists/);
+      expect(r.repos.get(repo.id)?.path).toBe(path);
+      expect(locks.isHeld(repo.id)).toBe(false);
+    });
+
+    it("refuses while a task runs or the repo is being renamed", async () => {
+      const { path, repo, task } = await appRepo();
+      const newPath = join(root, "shop");
+      await rename(path, newPath);
+      const svc = renamer();
+      r.tasks.update(task!.id, { status: "running" });
+      await expect(svc.relocate(repo.id, newPath)).rejects.toThrow(RepoBusyError);
+      r.tasks.update(task!.id, { status: "needs-you" });
+      const release = locks.hold(repo.id, repo.name);
+      await expect(svc.relocate(repo.id, newPath)).rejects.toThrow(RepoBusyError);
+      release();
+      expect((await svc.relocate(repo.id, newPath)).repo.path).toBe(newPath);
+    });
   });
 });
 

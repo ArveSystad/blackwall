@@ -44,6 +44,7 @@ import {
   myPullRequestsSchema,
   myPullRequestDetailSchema,
   mergePullRequestResultSchema,
+  repoRelocateResultSchema,
   repoRenameResultSchema,
   repoScanResultSchema,
   repoSchema,
@@ -669,6 +670,17 @@ export function renameRepo(id: string, name: string): Promise<RepoRenameResult> 
     method: "POST",
     body: { name },
   });
+}
+
+/**
+ * Points the repo at the folder the user moved or renamed it to; its task
+ * worktrees follow. Resolves to the repo at its new path.
+ */
+export function relocateRepo(id: string, path: string): Promise<Repo> {
+  return request(`${at("/api/repos", id)}/relocate`, repoRelocateResultSchema, {
+    method: "POST",
+    body: { path },
+  }).then((result) => result.repo);
 }
 
 /** Re-reads the repo's origin remote and its connection; a missing folder is a `StaleRepoError`. */

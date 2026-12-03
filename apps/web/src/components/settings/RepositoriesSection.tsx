@@ -50,7 +50,7 @@ import {
 } from "../../query";
 import { isRunActive } from "../../project-run";
 import { moveRepo, reorderRepoIds } from "../../repo-order";
-import { renameDisabledReason } from "../../repo-rename";
+import { relocateDisabledReason, renameDisabledReason } from "../../repo-rename";
 import {
   CLI_NAMES,
   cliEnvNames,
@@ -87,6 +87,7 @@ import { MultiSelectMenu } from "../ui/multi-select-menu";
 import { Textarea } from "../ui/textarea";
 import { Empty, SaveBar, SectionHeader } from "./parts";
 import { CliCheckDialog } from "./CliCheckDialog";
+import { RelocateRepoDialog } from "./RelocateRepoDialog";
 import { RenameRepoDialog } from "./RenameRepoDialog";
 import { TrustHelpDialog } from "./TrustHelpDialog";
 
@@ -549,7 +550,7 @@ export function RepoEditor({
 }: {
   repo: RepoView;
   onRemoved: () => void;
-  /** The server found the folder gone (and removed the repo when it had no tasks). */
+  /** The server found the folder gone (and removed the repo when nothing hung off it). */
   onStale: (message: string) => void;
 }) {
   const queryClient = useQueryClient();
@@ -587,6 +588,7 @@ export function RepoEditor({
   );
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [relocating, setRelocating] = useState(false);
 
   // Empty uses the global backlog cap.
   const backlogCapValue = backlogCap.trim() === "" ? null : parseCap(backlogCap);
@@ -628,6 +630,7 @@ export function RepoEditor({
     dirty,
     isRunActive(projectRuns.data?.find((r) => r.repoId === repo.id)),
   );
+  const relocateBlocked = relocateDisabledReason(repo, tasks.data ?? [], dirty);
 
   /** A stale repo was removed (or flagged) by the server; refresh the list either way. */
   async function failed(cause: unknown) {
@@ -814,9 +817,20 @@ export function RepoEditor({
               <WarnIcon size="lg" className="mt-0.5" />
               <span className="text-foreground">
                 The folder <span className="mono text-foreground-strong">{repo.path}</span> no
-                longer exists. Starting a task here removes the repo from the registry; remove it
-                now or restore the folder.
+                longer exists. If you moved or renamed it, set its new path to keep its notes,
+                backlog, chats and tasks. Otherwise remove the repo.
               </span>
+              <span className="flex-1" />
+              <Button
+                size="sm"
+                variant="primary"
+                className="shrink-0"
+                disabled={relocateBlocked !== null}
+                title={relocateBlocked ?? undefined}
+                onClick={() => setRelocating(true)}
+              >
+                Set new path…
+              </Button>
             </div>
           )
         )}
@@ -825,8 +839,23 @@ export function RepoEditor({
             <Input value={name} onChange={(event) => setName(event.target.value)} />
           </Field>
           <Field label="Path" group className="min-w-0">
-            <span className="mono flex h-[30px] items-center truncate text-muted-foreground">
-              {repo.path}
+            <span className="flex h-[30px] min-w-0 items-center gap-2">
+              <span
+                className="mono min-w-0 flex-1 truncate text-muted-foreground"
+                title={repo.path}
+              >
+                {repo.path}
+              </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="shrink-0"
+                disabled={relocateBlocked !== null}
+                title={relocateBlocked ?? "Point at the folder after you moved or renamed it"}
+                onClick={() => setRelocating(true)}
+              >
+                Change…
+              </Button>
             </span>
           </Field>
           <Field label="Origin" group className="min-w-0">
@@ -1274,6 +1303,17 @@ export function RepoEditor({
           tasks={tasks.data ?? []}
           onClose={() => setRenaming(false)}
           onRenamed={(renamed) => setName(renamed.name)}
+        />
+      )}
+      {relocating && (
+        <RelocateRepoDialog
+          repo={repo}
+          tasks={tasks.data ?? []}
+          onClose={() => setRelocating(false)}
+          onRelocated={(moved) => {
+            setName(moved.name);
+            setError(null);
+          }}
         />
       )}
       {confirmRemove && (

@@ -43,6 +43,25 @@ export function renameDisabledReason(
   return null;
 }
 
+/**
+ * Why Change path… is disabled for the repo, or `null` when it can run: its
+ * task worktrees may move, so no task may be using them.
+ */
+export function relocateDisabledReason(
+  repo: Pick<RepoView, "id">,
+  tasks: readonly Task[],
+  dirty: boolean,
+): string | null {
+  const busy = tasks.some(
+    (task) =>
+      task.repoId === repo.id &&
+      (task.status === "queued" || task.status === "running" || task.delivering),
+  );
+  if (busy) return "A task in this repo is queued, running or delivering";
+  if (dirty) return "Save or discard your changes first";
+  return null;
+}
+
 /** Where the repo ends up after renaming it to `name`; null parts when the origin isn't GitHub. */
 export function renamePreview(
   repo: Pick<RepoView, "path" | "remoteUrl">,

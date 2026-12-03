@@ -103,6 +103,7 @@ import {
   type TaskCi,
   originRef,
   repoRenameInputSchema,
+  repoRelocateInputSchema,
 } from "./domain.js";
 
 const now = "2026-10-08T10:00:00.000Z";
@@ -2317,6 +2318,20 @@ describe("repoRenameInputSchema", () => {
       "a".repeat(101),
     ]) {
       expect(valid(name), name).toBe(false);
+    }
+  });
+});
+
+describe("repoRelocateInputSchema", () => {
+  it("trims the path", () => {
+    expect(repoRelocateInputSchema.parse({ path: "  /a/b  " })).toEqual({ path: "/a/b" });
+  });
+
+  it("rejects a blank path", () => {
+    for (const path of ["", "   "]) {
+      const result = repoRelocateInputSchema.safeParse({ path });
+      expect(result.success, JSON.stringify(path)).toBe(false);
+      expect(result.error?.issues[0]?.message).toBe("Enter a path");
     }
   });
 });

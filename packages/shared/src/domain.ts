@@ -975,6 +975,19 @@ export const repoRenameResultSchema = z.object({
 });
 export type RepoRenameResult = z.infer<typeof repoRenameResultSchema>;
 
+/**
+ * `POST /api/repos/:id/relocate` body: the folder the user moved or renamed
+ * the repo to on disk.
+ */
+export const repoRelocateInputSchema = z.object({
+  path: z.string().trim().min(1, "Enter a path"),
+});
+export type RepoRelocateInput = z.infer<typeof repoRelocateInputSchema>;
+
+/** What a relocate returns: the repo at its new path. */
+export const repoRelocateResultSchema = z.object({ repo: repoSchema });
+export type RepoRelocateResult = z.infer<typeof repoRelocateResultSchema>;
+
 /** `POST /api/repos/reorder` body: every repo id in the new order. */
 export const reorderReposInputSchema = z.object({
   ids: z

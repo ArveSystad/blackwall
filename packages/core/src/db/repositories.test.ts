@@ -199,6 +199,48 @@ describe("connections and repos", () => {
   });
 });
 
+describe("repos.hasData", () => {
+  it("is false for a bare repo", () => {
+    const repo = r.repos.create({ path: "/code/app", name: "app" });
+    expect(r.repos.hasData(repo.id)).toBe(false);
+  });
+
+  it("is true when a task references the repo", () => {
+    const task = seedTask();
+    expect(r.repos.hasData(task.repoId)).toBe(true);
+  });
+
+  it("is true when a memory note references the repo", () => {
+    const repo = r.repos.create({ path: "/code/app", name: "app" });
+    r.memories.create({ repoId: repo.id, kind: "convention", text: "Use pnpm" });
+    expect(r.repos.hasData(repo.id)).toBe(true);
+  });
+
+  it("is true when a backlog item references the repo", () => {
+    const repo = r.repos.create({ path: "/code/app", name: "app" });
+    r.backlogItems.insert({ repoId: repo.id, title: "A", origin: { kind: "free-text" } });
+    expect(r.repos.hasData(repo.id)).toBe(true);
+  });
+
+  it("is true when a chat message references the repo", () => {
+    const repo = r.repos.create({ path: "/code/app", name: "app" });
+    r.chatMessages.insert({ id: "m1", repoId: repo.id, role: "user", text: "Hi" });
+    expect(r.repos.hasData(repo.id)).toBe(true);
+  });
+
+  it("is true when an exploration lists the repo among others", () => {
+    const repo = r.repos.create({ path: "/code/app", name: "app" });
+    r.explorations.insert({ title: "A", repoIds: ["other-a", repo.id, "other-b"] });
+    expect(r.repos.hasData(repo.id)).toBe(true);
+  });
+
+  it("is false when no exploration lists the repo", () => {
+    const repo = r.repos.create({ path: "/code/app", name: "app" });
+    r.explorations.insert({ title: "A", repoIds: ["other-a", "other-b"] });
+    expect(r.repos.hasData(repo.id)).toBe(false);
+  });
+});
+
 describe("backlog items", () => {
   it("round-trips items, appends positions per repo and reorders", () => {
     const repo = r.repos.create({ path: "/code/app", name: "app" });
