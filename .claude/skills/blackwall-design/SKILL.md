@@ -60,6 +60,7 @@ conflict instead of silently picking one.
 | Severity Critical / High / Medium / Low | `--sev-*` | #ff4d5e / #ff8b3d / #f2c14e / #8e9dbc | #cf2236 / #c2530a / #9a6d00 / #5a6880 |
 | Diff add / del | `--diff-add-*` / `--diff-del-*` | plain GitHub-style green/red | same |
 | Syntax colours (Code view only): keyword / string / number / function / type / attr / comment / meta | `--syntax-*` | #ff8ad8 / #ffe08a / #c3a6ff / #5ce8f0 / #7df0d0 / #b8b0ff / #7a7599 / `--fg-muted` | #b0127a / #8a6200 / #6b46c1 / #0a7685 / #08735f / #4b3fc0 / #8a8a99 / `--fg-muted` |
+| Rendered Markdown accents: h1 / h2 / h3 / inline code / rule (h1 underline, fence frame, quote bar, list markers, `hr`) | `--md-*` | #c3a6ff / #5ce8f0 / #ff8ad8 / #ffe08a / h1 35% (`color-mix`) | #6b46c1 / #0a7685 / #b0127a / #8a6200 / h1 30% |
 | Empty-pane and Stats backdrop lines / glow (decoration only) | `--grid-line` / `--grid-glow` | primary 44% / cyan 24% (`color-mix`) | border-strong 80% / none |
 | Stats headline number and chart bars (`shadow-glow-done`, `text-shadow-glow-done`) | `--glow-done` / `--glow-text-done` | `--st-done` ring + 14px glow / 10px text glow | 1px #1a7f37 border + 3px tinted ring / none |
 
@@ -75,6 +76,11 @@ Rules:
 - Syntax colours (`--syntax-*`, `.bw-syntax .hljs-*`) are text colour only, never glow, and are used
   only in the Code view through `DiffView`'s `tokens`. They never reuse the state tokens (`--cyan`,
   `--magenta`, `--st-*`). Add/del rows keep their diff tint under them; comments are italic.
+- Markdown accents (`--md-*`) are text and line colour only in rendered Markdown
+  (`MarkdownRenderer`), never glow, never state tokens. This is the one sanctioned use of neon-tinted
+  colour on long text. Dim Markdown with the `muted` prop, never with a text colour class on the
+  host. Inside Markdown, colour children only with variable-driven token utilities so
+  `.bw-md-muted` can redirect them (links keep `text-primary` on purpose).
 - One deliberate exception: the empty-pane backdrop (`GridBackdrop`, an animated perspective grid) is
   the only decorative use of glow. It is the main pane's resting background whenever no task is
   selected (first-run setup or the active agents). It stays low-opacity, uses primary/cyan only (via
@@ -183,6 +189,10 @@ Rules:
 - **Chakra Petch** only for the wordmark and first-run hero. Nowhere else.
 - Scale (px size/line height): title 18/24 semibold; heading 15/20 semibold; body 13/20; meta 12/18;
   label 11/16 semibold uppercase with 0.06em letter-spacing; mono 12/19.
+- Rendered Markdown is a touch larger: `text-prose` 13.5/21 body, `text-prose-mono` 12.5/20 for inline
+  code and fences, and headings in em so they scale with compact hosts: `text-prose-h1` 1.5em,
+  `text-prose-h2` 1.3em, `text-prose-h3` 1.15em (line height 1.35); h4–h6 stay at 1em semibold.
+  Every new `text-*` size token must also be registered in the `font-size` group in `lib/utils.ts`.
 - Do not use Inter, Roboto or Arial.
 
 ## Density and shape

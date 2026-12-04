@@ -103,7 +103,7 @@ function fence(
 function CodeFence({ source, language }: { source: string; language: string }) {
   return (
     <InPre.Provider value={true}>
-      <pre className={codeBlock}>
+      <pre className={cn(codeBlock, fencePre)}>
         <code className={`language-${language}`}>{source}</code>
       </pre>
     </InPre.Provider>
@@ -312,19 +312,22 @@ function styled<T extends keyof JSX.IntrinsicElements>(Tag: T, className: string
   };
 }
 
-const heading = "m-0 text-body font-semibold text-foreground-strong [&:not(:first-child)]:mt-2";
+/** Fenced blocks inside Markdown: the shared code block, a touch larger, with the accent line. */
+const fencePre = "text-prose-mono [--bw-chamfer-line:var(--md-rule)]";
+const heading = "m-0 font-semibold [&:not(:first-child)]:mt-3";
+const minorHeading = cn(heading, "text-prose text-foreground-strong");
 const cell = "border border-border px-2 py-1 text-left";
 
 const components: Components = {
-  h1: styled("h1", cn(heading, "text-heading")),
-  h2: styled("h2", heading),
-  h3: styled("h3", heading),
-  h4: styled("h4", heading),
-  h5: styled("h5", heading),
-  h6: styled("h6", heading),
+  h1: styled("h1", cn(heading, "border-b border-md-rule pb-1 text-prose-h1 text-md-h1")),
+  h2: styled("h2", cn(heading, "text-prose-h2 text-md-h2")),
+  h3: styled("h3", cn(heading, "text-prose-h3 text-md-h3")),
+  h4: styled("h4", minorHeading),
+  h5: styled("h5", minorHeading),
+  h6: styled("h6", minorHeading),
   p: styled("p", "m-0"),
-  ul: styled("ul", "m-0 flex list-disc flex-col gap-1.5 pl-[18px]"),
-  ol: styled("ol", "m-0 flex list-decimal flex-col gap-1.5 pl-[18px]"),
+  ul: styled("ul", "m-0 flex list-disc flex-col gap-1.5 pl-[18px] marker:text-md-rule"),
+  ol: styled("ol", "m-0 flex list-decimal flex-col gap-1.5 pl-[18px] marker:text-md-rule"),
   pre: function Pre(props) {
     const illustrations = useContext(Illustrations);
     const block = illustrations ? fence(props.node) : null;
@@ -354,7 +357,7 @@ const components: Components = {
       );
     return (
       <InPre.Provider value={true}>
-        <pre {...domProps(props)} className={codeBlock} />
+        <pre {...domProps(props)} className={cn(codeBlock, fencePre)} />
       </InPre.Provider>
     );
   },
@@ -364,7 +367,7 @@ const components: Components = {
       <code
         {...domProps(props)}
         className={cn(
-          !inPre && "bg-code-inline px-1 font-mono text-code text-foreground-strong",
+          !inPre && "bg-code-inline px-1 font-mono text-prose-mono text-md-code",
           props.className,
         )}
       />
@@ -419,7 +422,7 @@ const components: Components = {
       />
     );
   },
-  blockquote: styled("blockquote", "m-0 border-l-2 border-border pl-3 text-muted-foreground"),
+  blockquote: styled("blockquote", "m-0 border-l-2 border-md-rule pl-3 text-muted-foreground"),
   table: (props) => (
     <div className="overflow-x-auto">
       <table {...domProps(props)} className="border-collapse" />
@@ -427,13 +430,13 @@ const components: Components = {
   ),
   th: styled("th", cn(cell, "font-semibold")),
   td: styled("td", cell),
-  hr: styled("hr", "m-0 w-full border-border"),
+  hr: styled("hr", "m-0 w-full border-md-rule"),
   strong: styled("strong", "font-semibold text-foreground-strong"),
 };
 
 /**
  * Agent-written markdown in token styles. Raw HTML is deliberately not rendered. With
- * `illustrations` (chat only), well-formed ```svg fences and ```mermaid diagrams show as an `<img>`,
+ * `illustrations`, well-formed ```svg fences and ```mermaid diagrams show as an `<img>`,
  * never as inline markup; `illustrationControls` adds their "See full size" and Source buttons.
  * With `links` (the Code view only), headings get `md-<slug>` ids, repo links open in the app,
  * `#heading` links scroll and repo images load through `links.image`; every href and src is
@@ -447,6 +450,7 @@ export function MarkdownRenderer({
   illustrationControls = true,
   onIllustrationResize,
   links,
+  muted = false,
 }: {
   children: string;
   className?: string;
@@ -457,6 +461,11 @@ export function MarkdownRenderer({
   illustrationControls?: boolean;
   /** Called when an illustration's height changes (image loaded, Source toggled). */
   onIllustrationResize?: (() => void) | undefined;
+  /**
+   * Dims the whole block (a settled finding): every token-coloured child, headings and code
+   * included, follows the faint text colour through `.bw-md-muted`. Links keep their colour.
+   */
+  muted?: boolean;
 }) {
   const context = useMemo(
     () =>
@@ -464,7 +473,13 @@ export function MarkdownRenderer({
     [illustrations, illustrationControls, onIllustrationResize],
   );
   return (
-    <div className={cn("flex flex-col gap-2.5 text-body text-foreground", className)}>
+    <div
+      className={cn(
+        "flex flex-col gap-2.5 text-prose text-foreground",
+        muted && "bw-md-muted text-faint",
+        className,
+      )}
+    >
       <Illustrations.Provider value={context}>
         <Links.Provider value={links ?? null}>
           <ReactMarkdown

@@ -79,8 +79,39 @@ describe("MarkdownRenderer", () => {
   it("styles inline code as a chip", () => {
     const classes = /<code class="([^"]*)">x<\/code>/.exec(render("use `x` here"))?.[1]?.split(" ");
     expect(classes).toEqual(
-      expect.arrayContaining(["bg-code-inline", "px-1", "text-code", "text-foreground-strong"]),
+      expect.arrayContaining(["bg-code-inline", "px-1", "text-prose-mono", "text-md-code"]),
     );
+    expect(classes).not.toContain("text-foreground-strong");
+  });
+
+  it("steps headings down in size and accent colour", () => {
+    const html = render("# A\n\n## B\n\n### C\n\n#### D");
+    const classesOf = (tag: string) =>
+      new RegExp(`<${tag} class="([^"]*)"`).exec(html)?.[1]?.split(" ") ?? [];
+    expect(classesOf("h1")).toEqual(expect.arrayContaining(["text-prose-h1", "text-md-h1"]));
+    expect(classesOf("h2")).toEqual(expect.arrayContaining(["text-prose-h2", "text-md-h2"]));
+    expect(classesOf("h3")).toEqual(expect.arrayContaining(["text-prose-h3", "text-md-h3"]));
+    expect(classesOf("h4")).toContain("text-foreground-strong");
+  });
+
+  it("sets prose text on the root, which a host size overrides", () => {
+    const rootOf = (html: string) => /^<div class="([^"]*)"/.exec(html)?.[1]?.split(" ") ?? [];
+    expect(rootOf(render("x"))).toContain("text-prose");
+    const meta = rootOf(
+      renderToStaticMarkup(
+        createElement(MarkdownRenderer, { className: "text-meta", children: "x" }),
+      ),
+    );
+    expect(meta).toContain("text-meta");
+    expect(meta).not.toContain("text-prose");
+  });
+
+  it("draws fenced blocks in prose mono with the accent line", () => {
+    const pre = /<pre class="([^"]*)"/.exec(render("```\nplain\n```"))?.[1]?.split(" ") ?? [];
+    expect(pre).toEqual(
+      expect.arrayContaining(["bg-code", "text-prose-mono", "[--bw-chamfer-line:var(--md-rule)]"]),
+    );
+    expect(pre).not.toContain("text-code");
   });
 
   it("renders fenced code as a block without the inline chip", () => {
@@ -226,6 +257,37 @@ describe("MarkdownRenderer illustrations", () => {
       expect(html).toContain("language-mermaid");
       expect(html).not.toContain("<img");
     });
+  });
+});
+
+describe("MarkdownRenderer muted", () => {
+  const renderMuted = (src: string, muted?: boolean) =>
+    renderToStaticMarkup(
+      createElement(MarkdownRenderer, { ...(muted === undefined ? {} : { muted }), children: src }),
+    );
+  const rootOf = (html: string) => /^<div class="([^"]*)"/.exec(html)?.[1]?.split(" ") ?? [];
+
+  it("dims the root through bw-md-muted instead of the foreground colour", () => {
+    const root = rootOf(renderMuted("x", true));
+    expect(root).toEqual(expect.arrayContaining(["bw-md-muted", "text-faint"]));
+    expect(root).not.toContain("text-foreground");
+  });
+
+  it("keeps the foreground colour by default", () => {
+    const root = rootOf(renderMuted("x"));
+    expect(root).toContain("text-foreground");
+    expect(root).not.toContain("bw-md-muted");
+    expect(root).not.toContain("text-faint");
+  });
+
+  it("colours fences and quotes only with tokens that bw-md-muted redirects", () => {
+    const html = renderMuted("```\nplain\n```\n\n> quote", true);
+    const pre = /<pre class="([^"]*)"/.exec(html)?.[1]?.split(" ") ?? [];
+    const quote = /<blockquote class="([^"]*)"/.exec(html)?.[1]?.split(" ") ?? [];
+    expect(pre).toContain("text-foreground");
+    expect(quote).toContain("text-muted-foreground");
+    for (const classes of [pre, quote])
+      expect(classes.filter((c) => /^text-\[|^text-(white|black)$/.test(c))).toEqual([]);
   });
 });
 

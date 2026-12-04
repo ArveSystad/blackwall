@@ -63,6 +63,12 @@
   --syntax-attr: #b8b0ff;
   --syntax-comment: #7a7599;
   --syntax-meta: var(--fg-muted);
+  /* Rendered Markdown accents: text/line colour only, never glow. Not the state colours. */
+  --md-h1: #c3a6ff;
+  --md-h2: #5ce8f0;
+  --md-h3: #ff8ad8;
+  --md-code: #ffe08a;
+  --md-rule: color-mix(in oklab, var(--md-h1) 35%, transparent);
   --code-inline-bg: var(--bg-3); /* inline code chip in prose */
   --claude: #f0956b;
   --copilot: #8fb3ff;
@@ -170,6 +176,12 @@
   --syntax-attr: #4b3fc0;
   --syntax-comment: #8a8a99;
   --syntax-meta: var(--fg-muted);
+  /* Rendered Markdown accents: text/line colour only, never glow. Not the state colours. */
+  --md-h1: #6b46c1;
+  --md-h2: #0a7685;
+  --md-h3: #b0127a;
+  --md-code: #8a6200;
+  --md-rule: color-mix(in oklab, var(--md-h1) 30%, transparent);
   --code-inline-bg: var(--bg-3);
   --claude: #b4522b;
   --copilot: #2f5fc4;
@@ -235,6 +247,13 @@
   --color-foreground-strong: var(--fg-strong);
   --color-muted-foreground: var(--fg-muted);
   --color-faint: var(--fg-faint);
+
+  /* Rendered Markdown accents; .bw-md-muted redirects them, so they must stay in @theme inline. */
+  --color-md-h1: var(--md-h1);
+  --color-md-h2: var(--md-h2);
+  --color-md-h3: var(--md-h3);
+  --color-md-code: var(--md-code);
+  --color-md-rule: var(--md-rule);
 
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-fg);
@@ -310,7 +329,11 @@
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --font-display: "Chakra Petch", "Geist Variable", ui-sans-serif, sans-serif;
 
-  /* Type scale: title 18/24, heading 15/20, body 13/20, meta 12/18, label 11/16, mono 12/19. */
+  /*
+   * Type scale: title 18/24, heading 15/20, body 13/20, meta 12/18, label 11/16, mono 12/19.
+   * Rendered Markdown: prose 13.5/21, prose-mono 12.5/20, headings in em (1.5 / 1.3 / 1.15) so
+   * they keep their proportions inside compact text-meta hosts.
+   */
   --text-title: 18px;
   --text-title--line-height: 24px;
   --text-heading: 15px;
@@ -323,6 +346,16 @@
   --text-label--line-height: 16px;
   --text-code: 12px;
   --text-code--line-height: 19px;
+  --text-prose: 13.5px;
+  --text-prose--line-height: 21px;
+  --text-prose-mono: 12.5px;
+  --text-prose-mono--line-height: 20px;
+  --text-prose-h1: 1.5em;
+  --text-prose-h1--line-height: 1.35;
+  --text-prose-h2: 1.3em;
+  --text-prose-h2--line-height: 1.35;
+  --text-prose-h3: 1.15em;
+  --text-prose-h3--line-height: 1.35;
 
   --animate-pulse-running: bw-pulse 1.6s ease-in-out infinite;
   --animate-pulse-needs: bw-pulse-needs 1.4s ease-in-out infinite;
@@ -3658,4 +3691,20 @@ html:active-view-transition-type(bw-route) {
   width: 100%;
   max-width: var(--bw-chat-column, none);
   margin-inline: auto;
+}
+
+/*
+ * Muted Markdown: every token-coloured child follows the host's faint colour. Relies on
+ * @theme inline, which makes text-foreground, text-md-h1 and friends read these variables at the
+ * point of use. --md-rule needs its own override: its color-mix is already resolved at :root.
+ */
+.bw-md-muted {
+  --fg: currentColor;
+  --fg-muted: currentColor;
+  --fg-strong: currentColor;
+  --md-h1: currentColor;
+  --md-h2: currentColor;
+  --md-h3: currentColor;
+  --md-code: currentColor;
+  --md-rule: var(--border);
 }

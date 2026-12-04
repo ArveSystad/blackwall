@@ -8,13 +8,14 @@ const MarkdownRenderer = lazy(() =>
 
 /** Agent-written markdown in token styles; plain text until the renderer chunk has loaded. */
 export function Markdown(props: ComponentProps<typeof MarkdownRenderer>) {
-  const { children, className } = props;
+  const { children, className, muted } = props;
   return (
     <Suspense
       fallback={
         <div
           className={cn(
-            "flex flex-col gap-2.5 whitespace-pre-wrap text-body text-foreground",
+            "flex flex-col gap-2.5 whitespace-pre-wrap text-prose text-foreground",
+            muted && "bw-md-muted text-faint",
             className,
           )}
         >

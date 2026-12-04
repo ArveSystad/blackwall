@@ -269,7 +269,7 @@ function HunkFinding({
           <span className="mono truncate text-[11px] text-muted-foreground">{location}</span>
         )}
       </div>
-      <Markdown illustrations illustrationControls={false} className={cn(settled && "text-faint")}>
+      <Markdown illustrations illustrationControls={false} muted={settled}>
         {finding.explanation}
       </Markdown>
     </li>
