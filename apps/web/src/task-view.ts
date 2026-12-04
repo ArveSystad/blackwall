@@ -493,6 +493,31 @@ export function findingLocation(f: Pick<Finding, "file" | "lineStart" | "lineEnd
   return `${f.file}:${f.lineStart}${end}`;
 }
 
+/**
+ * A one-line plain-text preview of a finding's Markdown explanation: the
+ * first line with text outside code fences, with simple Markdown markers
+ * stripped. A heuristic; "" when nothing is left.
+ */
+export function findingPreview(explanation: string): string {
+  let fenced = false;
+  for (const raw of explanation.split("\n")) {
+    const line = raw.trim();
+    if (line.startsWith("```") || line.startsWith("~~~")) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced || line === "" || /^#+$/.test(line)) continue;
+    const text = line
+      .replace(/^(?:[#>]+|[-*+]|\d+[.)])\s+/, "")
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\*\*|__|`/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text !== "") return text;
+  }
+  return "";
+}
+
 // ---------------------------------------------------------------------------
 // Agent output
 // ---------------------------------------------------------------------------

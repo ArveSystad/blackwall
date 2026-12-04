@@ -1,4 +1,4 @@
-import type { DeliveryPlan, Task } from "@blackwall/shared";
+import { findingSchema, type DeliveryPlan, type Finding, type Task } from "@blackwall/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -14,7 +14,11 @@ const plan: DeliveryPlan = {
   completed: [],
 };
 
-function render(task: Task, deliveryPlan: DeliveryPlan = plan): string {
+function render(
+  task: Task,
+  deliveryPlan: DeliveryPlan = plan,
+  findings: readonly Finding[] = [],
+): string {
   const action: TaskAction = { pending: false, error: null, run: vi.fn(), clearError: vi.fn() };
   return renderToStaticMarkup(
     createElement(
@@ -23,7 +27,7 @@ function render(task: Task, deliveryPlan: DeliveryPlan = plan): string {
       createElement(Outbound, {
         task,
         plan: deliveryPlan,
-        findings: [],
+        findings,
         action,
         loadPicks: () => undefined,
         onPicksChange: () => {},
@@ -82,6 +86,83 @@ describe("Outbound", () => {
     expect(html).toContain('aria-label="Destination for On GitHub"');
     expect(html).not.toContain('aria-label="Destination for Local only"');
     expect(html).toContain("GitHub issue");
+  });
+
+  it("shows a follow-up's description", () => {
+    const html = render(makeTask({ status: "needs-you", gate: "finish" }), {
+      actions: [
+        {
+          kind: "create-tasks",
+          items: [
+            {
+              title: "Tidy the parser",
+              description: "Split the tokenizer out of parse.ts.",
+              repoId: "r1",
+              repoName: "app",
+              issueTarget: null,
+              created: null,
+            },
+          ],
+        },
+      ],
+      squash: null,
+      completed: [],
+    });
+    expect(html).toContain("Split the tokenizer out of parse.ts.");
+  });
+
+  it("shows each review finding's location and explanation preview", () => {
+    const finding = findingSchema.parse({
+      id: "f1",
+      taskId: "t1",
+      runId: null,
+      stepId: null,
+      reviewerAgentId: "a1",
+      severity: "medium",
+      tags: [],
+      file: "src/a.ts",
+      lineStart: 3,
+      lineEnd: 4,
+      title: "Null deref",
+      explanation: "**Null** deref when x is empty.\n\nMore.",
+      suggestedFix: "guard x before use",
+      status: "open",
+      mergedIntoId: null,
+      round: 1,
+      createdAt: "2026-10-08T10:00:00Z",
+      updatedAt: "2026-10-08T10:00:00Z",
+    });
+    const html = render(
+      makeTask({
+        status: "needs-you",
+        gate: "triage",
+        mode: "review",
+        origin: {
+          kind: "github-pr",
+          url: "https://github.com/acme/app/pull/1",
+          owner: "acme",
+          repo: "app",
+          number: 1,
+          connectionId: null,
+        },
+      }),
+      {
+        actions: [
+          { kind: "pr-review", url: "https://github.com/acme/app/pull/1", findingIds: ["f1"] },
+        ],
+        squash: null,
+        completed: [],
+      },
+      [finding],
+    );
+    expect(html).toContain("src/a.ts:3-4");
+    expect(html).toContain("Null deref when x is empty.");
+    const toggle = [
+      ...html.matchAll(/<button[^>]*aria-label="Show details for Null deref"[^>]*>/g),
+    ];
+    expect(toggle).toHaveLength(1);
+    expect(toggle[0]?.[0]).toContain('aria-expanded="false"');
+    expect(html).not.toContain("guard x before use");
   });
 
   it("shows a follow-up created earlier with its link and no checkbox", () => {

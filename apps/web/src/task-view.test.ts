@@ -43,6 +43,7 @@ import {
   effectiveModel,
   effortLabel,
   findingLocation,
+  findingPreview,
   findingsOffDiff,
   gateBanner,
   undecidedFindings,
@@ -1514,6 +1515,35 @@ describe("findings", () => {
     expect(findingLocation({ file: "a.ts", lineStart: 3, lineEnd: 5 })).toBe("a.ts:3-5");
     expect(findingLocation({ file: "a.ts", lineStart: 3, lineEnd: 3 })).toBe("a.ts:3");
     expect(findingLocation({ file: null, lineStart: null, lineEnd: null })).toBeNull();
+  });
+});
+
+describe("findingPreview", () => {
+  it("keeps a plain sentence", () => {
+    expect(findingPreview("The loop never ends.")).toBe("The loop never ends.");
+  });
+
+  it("strips a leading heading or bullet", () => {
+    expect(findingPreview("## Null deref")).toBe("Null deref");
+    expect(findingPreview("- first point\n- second")).toBe("first point");
+    expect(findingPreview("> quoted")).toBe("quoted");
+    expect(findingPreview("1. step one")).toBe("step one");
+  });
+
+  it("unwraps bold, code and links", () => {
+    expect(findingPreview("**Null** deref in `parse` (see [docs](https://x.test/a)).")).toBe(
+      "Null deref in parse (see docs).",
+    );
+  });
+
+  it("skips blank lines and a leading code fence", () => {
+    expect(findingPreview("\n\n```ts\nconst a = 1;\n```\nAfter.")).toBe("After.");
+    expect(findingPreview("\n  \nSecond   line  here")).toBe("Second line here");
+  });
+
+  it("returns an empty string when nothing is left", () => {
+    expect(findingPreview("")).toBe("");
+    expect(findingPreview("```\n```")).toBe("");
   });
 });
 

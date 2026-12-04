@@ -85,6 +85,20 @@ function Triage({
 }
 
 /**
+ * A finding's suggested fix: as a diff when it reads like one with `@@`
+ * hunks, otherwise as plain preformatted text.
+ */
+export function SuggestedFix({ fix }: { fix: string }) {
+  // A diff-like fix without any `@@` hunk shows as plain text.
+  const lines = looksLikeDiff(fix) ? parseHunk(fix) : [];
+  return lines.length > 0 ? (
+    <DiffView lines={lines} />
+  ) : (
+    <pre className={cn(codeBlock, "whitespace-pre-wrap")}>{fix}</pre>
+  );
+}
+
+/**
  * One review finding (`.frow`); expands to why (markdown, diagrams included)
  * beside the code it points at when there is an `excerpt`, the suggested fix
  * below them at full width, and Force fix / Force ignore when `onOverride` is
@@ -126,8 +140,6 @@ export function FindingRow({
   const settled = finding.status === "force-ignore" || finding.status === "fixed";
   const location = findingLocation(finding);
   const fix = finding.suggestedFix?.trim();
-  // A diff-like fix without any `@@` hunk shows as plain text.
-  const fixLines = fix && looksLikeDiff(fix) ? parseHunk(fix) : [];
   return (
     <div role="rowgroup">
       <div
@@ -264,12 +276,10 @@ export function FindingRow({
           </div>
           <div role="cell" className="flex min-w-0 flex-col gap-2">
             <span className="label text-muted-foreground">Suggested fix</span>
-            {!fix ? (
-              <p className="m-0 text-muted-foreground">The reviewer suggested no fix.</p>
-            ) : fixLines.length > 0 ? (
-              <DiffView lines={fixLines} />
+            {fix ? (
+              <SuggestedFix fix={fix} />
             ) : (
-              <pre className={cn(codeBlock, "whitespace-pre-wrap")}>{fix}</pre>
+              <p className="m-0 text-muted-foreground">The reviewer suggested no fix.</p>
             )}
           </div>
         </div>

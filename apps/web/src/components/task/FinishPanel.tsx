@@ -15,6 +15,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deleteFinding, refreshPullRequest } from "../../api";
 import { isModKey, isTypingTarget, modKeyLabel, useWindowKeydown } from "../../keyboard";
+import { cn } from "../../lib/utils";
 import { queryKeys, taskDeliveryQuery } from "../../query";
 import { errorMessage } from "../../settings-forms";
 import { isSplitParent } from "../../subtasks";
@@ -27,6 +28,8 @@ import {
   checkPassed,
   confirmLabel,
   deliveryActionCopy,
+  findingLocation,
+  findingPreview,
   finishBusy,
   initialTicks,
   isReviewTriage,
@@ -35,7 +38,8 @@ import {
 } from "../../task-view";
 import { CiBadge } from "../CiBadge";
 import { CiChecksList } from "../CiChecksList";
-import { CheckIcon, SpinnerIcon, WallIcon, WarnIcon } from "../icons";
+import { SuggestedFix } from "../FindingRow";
+import { CheckIcon, ChevronRightIcon, SpinnerIcon, WallIcon, WarnIcon } from "../icons";
 import { Markdown } from "../Markdown";
 import { OutboundAction } from "../OutboundAction";
 import { Segmented, type SegmentedOption } from "../Segmented";
@@ -69,7 +73,7 @@ function Summary({ task, data }: { task: Task; data: TaskData }) {
   return (
     <section
       aria-label="Summary"
-      className="flex h-full min-w-0 flex-[999_1_480px] flex-col gap-4 overflow-auto px-6 pt-[18px] pb-6"
+      className="flex h-full min-w-0 flex-[1_1_420px] flex-col gap-4 overflow-auto px-6 pt-[18px] pb-6"
     >
       <div className="flex flex-wrap gap-x-[18px] gap-y-1.5 text-meta text-muted-foreground">
         {task.mode !== "review" && (
@@ -156,7 +160,11 @@ function Summary({ task, data }: { task: Task; data: TaskData }) {
   );
 }
 
-/** The findings a review posts, each pickable and, where allowed, deletable. */
+/**
+ * The findings a review posts, each pickable and, where allowed, deletable,
+ * with its location and a preview of why, expanding to the full explanation
+ * and suggested fix.
+ */
 function ReviewFindings({
   task,
   ids,
@@ -175,6 +183,7 @@ function ReviewFindings({
   const queryClient = useQueryClient();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
 
   async function remove(finding: Finding) {
     setPending(finding.id);
@@ -199,39 +208,84 @@ function ReviewFindings({
   }
   return (
     <div className="flex flex-col gap-1">
-      <ul className="m-0 flex list-none flex-col gap-1 p-0">
-        {offered.map((f) => (
-          <li key={f.id} className="flex min-w-0 items-center gap-2">
-            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-meta">
-              <input
-                type="checkbox"
-                checked={selected.has(f.id)}
-                disabled={disabled}
-                onChange={(event) => {
-                  const next = new Set(selected);
-                  if (event.target.checked) next.add(f.id);
-                  else next.delete(f.id);
-                  onChange(next);
-                }}
-              />
-              <SeverityChip severity={f.severity} />
-              {isUserComment(f) && <span className="text-muted-foreground">You</span>}
-              <span className="truncate text-foreground">{f.title}</span>
-            </label>
-            {canDeleteFinding(task, f) && (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="hover:text-destructive"
-                disabled={pending !== null || disabled}
-                title="Deletes this finding; it will not be posted"
-                onClick={() => void remove(f)}
-              >
-                Delete
-              </Button>
-            )}
-          </li>
-        ))}
+      <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+        {offered.map((f) => {
+          const location = findingLocation(f);
+          const preview = findingPreview(f.explanation);
+          const open = expanded === f.id;
+          const fix = f.suggestedFix?.trim();
+          return (
+            <li key={f.id} className="flex min-w-0 flex-col gap-2">
+              <div className="flex min-w-0 items-start gap-2">
+                <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-meta">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 flex-none"
+                    checked={selected.has(f.id)}
+                    disabled={disabled}
+                    onChange={(event) => {
+                      const next = new Set(selected);
+                      if (event.target.checked) next.add(f.id);
+                      else next.delete(f.id);
+                      onChange(next);
+                    }}
+                  />
+                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <span className="flex min-w-0 items-start gap-2">
+                      <SeverityChip severity={f.severity} />
+                      {isUserComment(f) && <span className="text-muted-foreground">You</span>}
+                      <span className="line-clamp-2 min-w-0 break-words text-foreground">
+                        {f.title}
+                      </span>
+                    </span>
+                    {(location || preview) && (
+                      <span className="truncate text-muted-foreground">
+                        {location && <span className="mono">{location}</span>}
+                        {location && preview && " · "}
+                        {preview}
+                      </span>
+                    )}
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  aria-label={`Show details for ${f.title}`}
+                  onClick={() => setExpanded(open ? null : f.id)}
+                  className="flex size-6 flex-none cursor-pointer items-center justify-center bg-transparent text-faint hover:text-foreground"
+                >
+                  <ChevronRightIcon size="sm" className={cn(open && "rotate-90")} />
+                </button>
+                {canDeleteFinding(task, f) && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="hover:text-destructive"
+                    disabled={pending !== null || disabled}
+                    title="Deletes this finding; it will not be posted"
+                    onClick={() => void remove(f)}
+                  >
+                    Delete
+                  </Button>
+                )}
+              </div>
+              {open && (
+                <div className="flex min-w-0 flex-col gap-2 pb-1 pl-6">
+                  <span className="label text-muted-foreground">Why</span>
+                  <Markdown illustrations className="min-w-0 break-words">
+                    {f.explanation}
+                  </Markdown>
+                  {fix && (
+                    <>
+                      <span className="label text-muted-foreground">Suggested fix</span>
+                      <SuggestedFix fix={fix} />
+                    </>
+                  )}
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {error && <ErrorText>{error}</ErrorText>}
     </div>
@@ -315,6 +369,11 @@ function FollowUpPicks({
                     ? `${issueTarget.owner}/${issueTarget.repo}`
                     : item.repoName}
                 </span>
+                {item.description && (
+                  <span className="line-clamp-2 text-meta text-muted-foreground">
+                    {item.description}
+                  </span>
+                )}
               </span>
             </label>
             {issueTarget && (
@@ -745,8 +804,9 @@ export function Reviewed({ task, action }: { task: Task; action: TaskAction }) {
 }
 
 /**
- * Finish: the summary on the left, and on the right every outbound action
- * as a pre-ticked checkbox showing exactly what is sent. Nothing leaves the
+ * Finish: the summary on the left half, and on the right half every outbound
+ * action as a pre-ticked checkbox showing exactly what is sent; the halves
+ * stack on narrow windows. Nothing leaves the
  * machine until the user confirms here. Once done, a delivered pull request
  * stays linked from the same panel, with Fetch comments and fix for its
  * review comments, and CI on the pushed commit shows there with Fix CI when
@@ -796,7 +856,7 @@ export function FinishPanel({
       {(atGate || delivered || reviewed || task.ci) && (
         <aside
           aria-label="Outbound actions"
-          className="flex h-full max-w-[500px] min-w-0 flex-[1_1_440px] flex-col border-l border-border bg-sidebar/40"
+          className="flex h-full min-w-0 flex-[1_1_420px] flex-col border-l border-border bg-sidebar/40"
         >
           <div className="flex flex-col gap-1 border-b border-border px-[18px] pt-3.5 pb-3">
             <span className="flex items-center gap-2">
