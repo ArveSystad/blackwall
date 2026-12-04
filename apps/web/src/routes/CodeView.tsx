@@ -1,7 +1,8 @@
 import type { RepoFile, RepoTree } from "@blackwall/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { repoCodeImageUrl } from "../api";
 import { paneHeader, paneTitle } from "../components/classes";
 import { CommitDialog } from "../components/CommitDialog";
 import { DiffView } from "../components/DiffView";
@@ -14,6 +15,7 @@ import {
   FolderIcon,
 } from "../components/icons";
 import { Markdown } from "../components/Markdown";
+import type { MarkdownLinks } from "../components/MarkdownRenderer";
 import { Segmented } from "../components/Segmented";
 import { DiffStat } from "../components/task/DiffPanel";
 import { Button } from "../components/ui/button";
@@ -24,6 +26,7 @@ import {
   filterChanged,
   isMarkdownPath,
   markdownForView,
+  resolveRepoHref,
   type FileTreeNode,
 } from "../code-view";
 import { cn } from "../lib/utils";
@@ -195,6 +198,15 @@ function FileTree({
   const [open, setOpen] = useState<ReadonlySet<string>>(
     () => new Set(selected ? ancestorsOf(selected) : []),
   );
+  // A file picked from elsewhere (a link in rendered Markdown) shows up in the tree.
+  const [openedFor, setOpenedFor] = useState(selected);
+  if (openedFor !== selected) {
+    setOpenedFor(selected);
+    const ancestors = selected ? ancestorsOf(selected) : [];
+    if (!ancestors.every((folder) => open.has(folder))) {
+      setOpen(new Set([...open, ...ancestors]));
+    }
+  }
   const isOpen = (path: string) => filter === "changed" || open.has(path);
   const rows = visibleRows(nodes, isOpen);
   const [focused, setFocused] = useState<string | undefined>(selected);
@@ -372,6 +384,31 @@ function FilePane({
   markdownMode: MarkdownMode;
   onMarkdownModeChange: (mode: MarkdownMode) => void;
 }) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const links = useMemo<MarkdownLinks>(
+    () => ({
+      link(href) {
+        const target = resolveRepoHref(path, href);
+        if (target.kind === "anchor") return { anchor: target.slug };
+        if (target.kind !== "file") return null;
+        const to = {
+          to: "/repos/$repoId/code",
+          params: { repoId },
+          search: { file: target.path },
+        } as const;
+        return {
+          href: router.buildLocation(to).href,
+          open: () => void navigate(to),
+        };
+      },
+      image(src) {
+        const target = resolveRepoHref(path, src);
+        return target.kind === "file" ? repoCodeImageUrl(repoId, target.path) : null;
+      },
+    }),
+    [repoId, path, navigate, router],
+  );
   const file = useQuery(repoCodeFileQuery(repoId, path));
   const lines = useMemo(() => (file.data ? fileLines(file.data) : []), [file.data]);
   const tokens = useMemo(() => highlightLines(lines, path), [lines, path]);
@@ -445,7 +482,7 @@ function FilePane({
         ) : lines.length === 0 ? (
           <EmptyState title="Empty file" />
         ) : markdownRendered ? (
-          <Markdown illustrations className="max-w-[80ch] break-words">
+          <Markdown illustrations links={links} className="max-w-[80ch] break-words">
             {rendered}
           </Markdown>
         ) : (

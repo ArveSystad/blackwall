@@ -49,6 +49,7 @@ import {
 } from "@blackwall/shared";
 import { Hono } from "hono";
 import { withoutStack } from "./backlog.js";
+import { inlineFileHeaders } from "./inline-file.js";
 import { badRequest, readJson } from "./validation.js";
 
 /** The engine actions the task routes expose. */
@@ -436,15 +437,11 @@ export function taskRoutes(
       const path = c.req.param("path");
       const file = await artifacts.read(task, path);
       if (!file) return c.json({ error: `Artifact ${path} not found` }, 404);
-      const name = encodeURIComponent(path.slice(path.lastIndexOf("/") + 1));
-      const disposition = file.kind === "file" ? "attachment" : "inline";
-      const headers = {
-        "Content-Type": file.contentType,
-        "Content-Disposition": `${disposition}; filename*=UTF-8''${name}`,
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "no-cache",
-      };
+      const headers = inlineFileHeaders(
+        file.contentType,
+        path,
+        file.kind === "file" ? "attachment" : "inline",
+      );
       if (file.kind === "file") {
         const body = Readable.toWeb(file.stream()) as unknown as ReadableStream;
         return c.body(body, 200, { ...headers, "Content-Length": String(file.size) });

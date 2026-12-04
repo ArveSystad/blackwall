@@ -2,10 +2,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_CODE_FILE_BYTES } from "@blackwall/shared";
+import { MAX_CODE_FILE_BYTES, MAX_CODE_IMAGE_BYTES } from "@blackwall/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { copySeedRepo } from "../testing/index.js";
-import { isSafeCodePath, parseStatus, readRepoFile, readRepoTree } from "./code.js";
+import { isSafeCodePath, parseStatus, readRepoFile, readRepoImage, readRepoTree } from "./code.js";
 
 let root: string;
 
@@ -193,6 +193,56 @@ describe("readRepoFile", () => {
       content: "hello\n",
       diff: null,
     });
+  });
+});
+
+describe("readRepoImage", () => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+
+  it("returns a committed image's bytes and content type, by lowercased extension", async () => {
+    const path = committedRepo({ "img/a.png": "x", "A.JPG": "y", "d.svg": svg });
+    writeFileSync(join(path, "img/a.png"), png);
+    git(path, "commit", "--quiet", "-am", "png");
+
+    expect(await readRepoImage(path, "img/a.png")).toEqual({
+      bytes: png,
+      contentType: "image/png",
+    });
+    expect((await readRepoImage(path, "A.JPG"))?.contentType).toBe("image/jpeg");
+    expect(await readRepoImage(path, "d.svg")).toEqual({
+      bytes: Buffer.from(svg),
+      contentType: "image/svg+xml",
+    });
+  });
+
+  it("returns null for non-images, ignored, unsafe, missing and too-large images", async () => {
+    const path = committedRepo({ ".gitignore": "secret.png\n", "a.txt": "a\n" });
+    writeFileSync(join(path, "secret.png"), png);
+    writeFileSync(join(path, "big.png"), Buffer.alloc(MAX_CODE_IMAGE_BYTES + 1));
+    writeFileSync(join(root, "out.png"), png);
+    for (const relPath of [
+      "a.txt",
+      "secret.png",
+      "../out.png",
+      ".git/x.png",
+      "missing.png",
+      "big.png",
+    ]) {
+      expect(await readRepoImage(path, relPath), relPath).toBeNull();
+    }
+  });
+
+  it("does not follow a symlinked image", async (ctx) => {
+    const path = committedRepo({ "a.png": "x" });
+    try {
+      symlinkSync(join(path, "a.png"), join(path, "link.png"));
+    } catch {
+      // Creating symlinks needs privileges on Windows.
+      ctx.skip();
+      return;
+    }
+    expect(await readRepoImage(path, "link.png")).toBeNull();
   });
 });
 

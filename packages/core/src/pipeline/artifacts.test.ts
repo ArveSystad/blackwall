@@ -17,9 +17,18 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   ARTIFACTS_DIR,
   type ArtifactContent,
+  artifactKindOf,
   createTaskArtifacts,
   ensureScratchDir,
+  IMAGE_TYPES,
 } from "./artifacts.js";
+
+describe("artifact image types", () => {
+  it("never serve SVG as an image", () => {
+    expect(IMAGE_TYPES.svg).toBeUndefined();
+    expect(artifactKindOf("x.svg").kind).not.toBe("image");
+  });
+});
 
 let root: string;
 let worktree: string;

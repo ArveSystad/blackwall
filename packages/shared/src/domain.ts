@@ -805,6 +805,9 @@ export type RepoSync = z.infer<typeof repoSyncSchema>;
 /** Files above this size are listed in the Code view but not shown. */
 export const MAX_CODE_FILE_BYTES = 1024 * 1024;
 
+/** Repo images above this size are not served to the Code view's rendered Markdown. */
+export const MAX_CODE_IMAGE_BYTES = 10 * 1024 * 1024;
+
 /** How a file in the repo's working copy differs from HEAD; `null` when unchanged. */
 export const repoFileChangeSchema = z
   .enum(["modified", "added", "deleted", "renamed", "untracked"])

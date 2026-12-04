@@ -4,10 +4,46 @@ import {
   changeLetter,
   fileLines,
   filterChanged,
+  headingSlug,
   isMarkdownPath,
   markdownForView,
+  resolveRepoHref,
   type FileTreeNode,
 } from "./code-view";
+
+describe("resolveRepoHref", () => {
+  it.each([
+    ["docs/a.md", "y.md", { kind: "file", path: "docs/y.md", hash: null }],
+    ["docs/a.md", "./img/p.png", { kind: "file", path: "docs/img/p.png", hash: null }],
+    ["docs/a.md", "../x.md", { kind: "file", path: "x.md", hash: null }],
+    ["docs/a.md", "/root.md", { kind: "file", path: "root.md", hash: null }],
+    ["docs/a.md", "y.md#sec", { kind: "file", path: "docs/y.md", hash: "sec" }],
+    ["docs/a.md", "#sec", { kind: "anchor", slug: "sec" }],
+    ["docs/a.md", "a.md#sec", { kind: "anchor", slug: "sec" }],
+    ["docs/a.md", "/docs/a.md#sec", { kind: "anchor", slug: "sec" }],
+    ["docs/a.md", "https://example.com/x.md", { kind: "external" }],
+    ["docs/a.md", "mailto:a@example.com", { kind: "external" }],
+    ["docs/a.md", "//host/x.md", { kind: "external" }],
+    ["docs/a.md", "../../escape.md", { kind: "external" }],
+    ["docs/a.md", "..", { kind: "external" }],
+    ["a.md", "a%20b.md", { kind: "file", path: "a b.md", hash: null }],
+    ["a.md", "bad%zz.md", { kind: "file", path: "bad%zz.md", hash: null }],
+    ["a.md", "y.md?raw=1", { kind: "file", path: "y.md", hash: null }],
+  ])("%s + %s", (from, href, expected) => {
+    expect(resolveRepoHref(from, href)).toEqual(expected);
+  });
+});
+
+describe("headingSlug", () => {
+  it("lowercases, drops punctuation and joins words with dashes", () => {
+    expect(headingSlug("Hello, World!")).toBe("hello-world");
+    expect(headingSlug("Set up `pnpm` & run_it")).toBe("set-up-pnpm--run_it");
+  });
+
+  it("keeps Unicode letters and numbers", () => {
+    expect(headingSlug("Ærlig talt 2")).toBe("ærlig-talt-2");
+  });
+});
 
 /** Each node as `name` (files) or `name/ (changed)` with its children, for compact asserts. */
 function outline(nodes: readonly FileTreeNode[]): unknown[] {

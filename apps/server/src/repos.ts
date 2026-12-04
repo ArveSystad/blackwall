@@ -23,6 +23,7 @@ import {
   type ServerEvent,
 } from "@blackwall/shared";
 import { Hono } from "hono";
+import { inlineFileHeaders } from "./inline-file.js";
 import { badRequest, readJson } from "./validation.js";
 
 /**
@@ -144,6 +145,18 @@ export function repoRoutes(
     const path = c.req.query("path");
     if (!path) return c.json({ error: "path is required" }, 400);
     return c.json<RepoFile>(await repos.codeFile(c.req.param("id"), path));
+  });
+
+  /**
+   * One working-copy image (png, jpeg, gif, webp, svg) by its repo-relative
+   * `path`, for `<img>` in rendered Markdown; 404 when git doesn't list it.
+   * Served with the artifact route's sandboxing headers, which keep SVG inert.
+   */
+  routes.get("/:id/code/raw", async (c) => {
+    const path = c.req.query("path");
+    if (!path) return c.json({ error: "path is required" }, 400);
+    const { bytes, contentType } = await repos.codeImage(c.req.param("id"), path);
+    return c.body(new Uint8Array(bytes), 200, inlineFileHeaders(contentType, path, "inline"));
   });
 
   /**

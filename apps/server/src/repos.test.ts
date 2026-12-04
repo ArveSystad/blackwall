@@ -763,6 +763,59 @@ describe("code view routes", () => {
     expect(await ignored.text()).not.toContain("SECRET");
   });
 
+  describe("raw images", () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+
+    async function imageRepo() {
+      const path = committedRepo("app");
+      writeFileSync(join(path, ".gitignore"), "secret.png\n");
+      writeFileSync(join(path, "a.png"), png);
+      writeFileSync(join(path, "d.svg"), svg);
+      git(path, "add", "-A");
+      git(path, "commit", "--quiet", "-m", "images");
+      writeFileSync(join(path, "secret.png"), png);
+      return register(path);
+    }
+
+    it("needs a path", async () => {
+      const repo = await register(committedRepo("app"));
+      const res = await request(`/api/repos/${repo.id}/code/raw`);
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: "path is required" });
+    });
+
+    it("serves a committed png inline with the sandboxing headers", async () => {
+      const repo = await imageRepo();
+      const res = await request(`/api/repos/${repo.id}/code/raw?path=a.png`);
+      expect(res.status).toBe(200);
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(png);
+      expect(res.headers.get("content-type")).toBe("image/png");
+      expect(res.headers.get("content-disposition")).toBe("inline; filename*=UTF-8''a.png");
+      expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("cache-control")).toBe("no-cache");
+    });
+
+    it("serves a committed svg under the sandboxing CSP and nosniff", async () => {
+      const repo = await imageRepo();
+      const res = await request(`/api/repos/${repo.id}/code/raw?path=d.svg`);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe(svg);
+      expect(res.headers.get("content-type")).toBe("image/svg+xml");
+      expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    });
+
+    it("answers 404 for a missing image, an ignored image and a non-image", async () => {
+      const repo = await imageRepo();
+      for (const path of ["nope.png", "secret.png", "README.md"]) {
+        const res = await request(`/api/repos/${repo.id}/code/raw?path=${path}`);
+        expect(res.status, path).toBe(404);
+      }
+    });
+  });
+
   it("answers 400 for an empty message or a missing branch", async () => {
     const repo = await register(committedRepo("app"));
     expect((await commitRequest(repo.id, { message: "", branch: "main" })).status).toBe(400);

@@ -711,6 +711,11 @@ export function getRepoFile(id: string, path: string): Promise<RepoFile> {
   );
 }
 
+/** The URL a working-copy image loads from, for `<img src>` (same-origin, so the cookie goes along). */
+export function repoCodeImageUrl(id: string, path: string): string {
+  return `${at("/api/repos", id)}/code/raw?path=${encodeURIComponent(path)}`;
+}
+
 /** Commits every change in the repo's own folder; refused when it is no longer on `branch`. */
 export function commitRepo(id: string, input: RepoCommitInput): Promise<RepoCommitResult> {
   return request(`${at("/api/repos", id)}/code/commit`, repoCommitResultSchema, {

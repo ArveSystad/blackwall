@@ -1,11 +1,68 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { markdownForView } from "../code-view";
-import { MarkdownRenderer } from "./MarkdownRenderer";
+import { markdownForView, resolveRepoHref } from "../code-view";
+import { MarkdownRenderer, type MarkdownLinks } from "./MarkdownRenderer";
 import { createMermaidRenderer, setMermaidRendererForTests } from "./mermaid-diagram";
 
 const render = (src: string) => renderToStaticMarkup(createElement(MarkdownRenderer, null, src));
+
+describe("MarkdownRenderer with repo links", () => {
+  const links: MarkdownLinks = {
+    link(href) {
+      const target = resolveRepoHref("docs/a.md", href);
+      if (target.kind === "anchor") return { anchor: target.slug };
+      if (target.kind !== "file") return null;
+      return { href: `/app?file=${target.path}`, open: () => undefined };
+    },
+    image(src) {
+      const target = resolveRepoHref("docs/a.md", src);
+      return target.kind === "file" ? `/raw?path=${target.path}` : null;
+    },
+  };
+  const renderLinked = (src: string) =>
+    renderToStaticMarkup(createElement(MarkdownRenderer, { links, children: src }));
+
+  it("keeps a repo link in the app", () => {
+    const html = renderLinked("[y](y.md)");
+    expect(html).toContain('href="/app?file=docs/y.md"');
+    expect(html).not.toContain("_blank");
+  });
+
+  it("opens an external link in a new tab", () => {
+    const html = renderLinked("[x](https://example.com)");
+    expect(html).toContain('href="https://example.com"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noreferrer"');
+  });
+
+  it("points an anchor link at its heading's id", () => {
+    const html = renderLinked("[go](#sec)\n\n## Sec");
+    expect(html).toContain('href="#sec"');
+    expect(html).toContain('id="md-sec"');
+  });
+
+  it("numbers repeated headings", () => {
+    const html = renderLinked("## Sec\n\n## Sec");
+    expect(html).toContain('id="md-sec"');
+    expect(html).toContain('id="md-sec-1"');
+  });
+
+  it("loads a relative image through the repo", () => {
+    const html = renderLinked("![diagram](img/d.svg)");
+    expect(html).toContain('src="/raw?path=docs/img/d.svg"');
+    expect(html).toContain('alt="diagram"');
+  });
+
+  it("still cleans javascript: links", () => {
+    const html = renderLinked("[x](javascript:alert(1))");
+    expect(html).not.toContain("javascript:");
+  });
+
+  it("gives headings no ids without links", () => {
+    expect(render("## Sec")).not.toContain("id=");
+  });
+});
 
 describe("MarkdownRenderer", () => {
   it("renders headings without the literal hashes", () => {

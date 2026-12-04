@@ -1,4 +1,4 @@
-import type { Element as HastElement } from "hast";
+import type { Element as HastElement, Root as HastRoot } from "hast";
 import {
   createContext,
   useContext,
@@ -10,9 +10,11 @@ import {
   type ComponentProps,
   type ElementType,
   type JSX,
+  type MouseEvent,
 } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { headingSlug } from "../code-view";
 import { cn } from "../lib/utils";
 import { useTheme } from "../theme";
 import { codeBlock } from "./classes";
@@ -32,6 +34,54 @@ const Illustrations = createContext<{
   onResize?: (() => void) | undefined;
   controls: boolean;
 } | null>(null);
+
+/** How a rendered repo file resolves its links and images; see {@link MarkdownRenderer}. */
+export interface MarkdownLinks {
+  /** A repo link: its in-app href and how to open it; null leaves it external. */
+  link(href: string): { href: string; open: () => void } | { anchor: string } | null;
+  /** The URL an image loads from; null keeps the sanitised src. */
+  image(src: string): string | null;
+}
+
+/** Set in the Code view so repo links stay in the app and repo images load. */
+const Links = createContext<MarkdownLinks | null>(null);
+
+/** The plain text inside a hast node. */
+function textOf(node: HastElement["children"][number]): string {
+  if (node.type === "text") return node.value;
+  if (node.type === "element") return node.children.map(textOf).join("");
+  return "";
+}
+
+const HEADING = /^h[1-6]$/;
+
+/**
+ * A rehype plugin giving each heading the id `md-<slug>` (GitHub-style, `-1`,
+ * `-2` for repeats), so `#slug` links can scroll to it. The prefix keeps the ids
+ * clear of the app's own.
+ */
+function headingIds() {
+  return (tree: HastRoot) => {
+    const seen = new Map<string, number>();
+    const walk = (node: HastRoot | HastElement) => {
+      for (const child of node.children) {
+        if (child.type !== "element") continue;
+        if (HEADING.test(child.tagName)) {
+          const base = headingSlug(textOf(child));
+          const count = seen.get(base) ?? 0;
+          seen.set(base, count + 1);
+          child.properties.id = `md-${count === 0 ? base : `${base}-${count}`}`;
+        } else walk(child);
+      }
+    };
+    walk(tree);
+  };
+}
+
+/** A plain left click, which a same-tab link may take over. */
+function plainClick(event: MouseEvent<HTMLAnchorElement>): boolean {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
 
 /**
  * How far past its natural size an illustration may grow inline. Inline only: the full-size
@@ -320,9 +370,55 @@ const components: Components = {
       />
     );
   },
-  a: (props) => (
-    <a {...domProps(props)} className="text-primary underline" target="_blank" rel="noreferrer" />
-  ),
+  a: function Link(props) {
+    const links = useContext(Links);
+    const href = props.href;
+    const target = links && typeof href === "string" ? links.link(href) : null;
+    if (target && "anchor" in target) {
+      return (
+        <a
+          {...domProps(props)}
+          href={`#${target.anchor}`}
+          className="text-primary underline"
+          onClick={(event) => {
+            if (!plainClick(event)) return;
+            event.preventDefault();
+            document.getElementById(`md-${target.anchor}`)?.scrollIntoView({ block: "start" });
+          }}
+        />
+      );
+    }
+    if (target) {
+      return (
+        <a
+          {...domProps(props)}
+          href={target.href}
+          className="text-primary underline"
+          onClick={(event) => {
+            if (!plainClick(event)) return;
+            event.preventDefault();
+            target.open();
+          }}
+        />
+      );
+    }
+    return (
+      <a {...domProps(props)} className="text-primary underline" target="_blank" rel="noreferrer" />
+    );
+  },
+  img: function Image(props) {
+    const links = useContext(Links);
+    const src = typeof props.src === "string" ? props.src : undefined;
+    return (
+      <img
+        {...domProps(props)}
+        src={(src !== undefined ? links?.image(src) : null) ?? src}
+        alt={props.alt ?? ""}
+        loading="lazy"
+        className="h-auto max-w-full"
+      />
+    );
+  },
   blockquote: styled("blockquote", "m-0 border-l-2 border-border pl-3 text-muted-foreground"),
   table: (props) => (
     <div className="overflow-x-auto">
@@ -339,6 +435,10 @@ const components: Components = {
  * Agent-written markdown in token styles. Raw HTML is deliberately not rendered. With
  * `illustrations` (chat only), well-formed ```svg fences and ```mermaid diagrams show as an `<img>`,
  * never as inline markup; `illustrationControls` adds their "See full size" and Source buttons.
+ * With `links` (the Code view only), headings get `md-<slug>` ids, repo links open in the app,
+ * `#heading` links scroll and repo images load through `links.image`; every href and src is
+ * still cleaned by react-markdown's default URL transform first. Without it, links open in a new
+ * tab and headings have no ids.
  */
 export function MarkdownRenderer({
   children,
@@ -346,9 +446,12 @@ export function MarkdownRenderer({
   illustrations = false,
   illustrationControls = true,
   onIllustrationResize,
+  links,
 }: {
   children: string;
   className?: string;
+  /** How repo links and images resolve; see {@link MarkdownLinks}. */
+  links?: MarkdownLinks | undefined;
   illustrations?: boolean;
   /** Whether illustrations get their buttons; off for a streaming or hidden copy. */
   illustrationControls?: boolean;
@@ -363,9 +466,15 @@ export function MarkdownRenderer({
   return (
     <div className={cn("flex flex-col gap-2.5 text-body text-foreground", className)}>
       <Illustrations.Provider value={context}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-          {children}
-        </ReactMarkdown>
+        <Links.Provider value={links ?? null}>
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            rehypePlugins={links ? [headingIds] : []}
+            components={components}
+          >
+            {children}
+          </ReactMarkdown>
+        </Links.Provider>
       </Illustrations.Provider>
     </div>
   );

@@ -117,6 +117,66 @@ export function isMarkdownPath(path: string): boolean {
   return languageFor(path) === "markdown";
 }
 
+/** Where a link in a rendered repo Markdown file points. */
+export type RepoHref =
+  | { kind: "external" }
+  | { kind: "anchor"; slug: string }
+  | { kind: "file"; path: string; hash: string | null };
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/**
+ * Resolves a link in the Markdown file `fromFile` the way a code host does: a
+ * scheme or `//host` is external, `#x` (or the file itself plus `#x`) is an
+ * anchor, a leading `/` starts at the repo root and anything else at the
+ * file's folder. The query is dropped and segments are percent-decoded. A path
+ * that climbs out of the repo, or resolves to nothing, stays external.
+ */
+export function resolveRepoHref(fromFile: string, href: string): RepoHref {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//")) return { kind: "external" };
+  const hashAt = href.indexOf("#");
+  const hash = hashAt === -1 ? null : href.slice(hashAt + 1);
+  const beforeHash = hashAt === -1 ? href : href.slice(0, hashAt);
+  const target = beforeHash.split("?")[0]!;
+  if (target === "") {
+    return hash !== null && hash !== ""
+      ? { kind: "anchor", slug: decodeSegment(hash) }
+      : { kind: "external" };
+  }
+  const base = target.startsWith("/") ? [] : fromFile.split("/").slice(0, -1);
+  const parts = [...base];
+  for (const raw of target.split("/")) {
+    const segment = decodeSegment(raw);
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length === 0) return { kind: "external" };
+      parts.pop();
+    } else parts.push(segment);
+  }
+  if (parts.length === 0) return { kind: "external" };
+  const path = parts.join("/");
+  if (path === fromFile && hash) return { kind: "anchor", slug: decodeSegment(hash) };
+  return { kind: "file", path, hash: hash || null };
+}
+
+/**
+ * A GitHub-style heading slug: lowercased, anything but letters, numbers,
+ * spaces, `-` and `_` dropped, spaces turned into `-`. Duplicates get their
+ * `-1`, `-2` suffix from the caller.
+ */
+export function headingSlug(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N} _-]/gu, "")
+    .replace(/ /g, "-");
+}
+
 /**
  * A Markdown file's text ready for rendering. A leading YAML front-matter block
  * (`---` on the first line, closed by a later `---` line) becomes a ```yaml

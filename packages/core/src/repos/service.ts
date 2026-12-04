@@ -37,7 +37,7 @@ import { suggestCheckCommands, suggestRunCommands, suggestSetupCommands } from "
 import { describeGitError } from "../git/errors.js";
 import { createGitService, GitError, type GitService } from "../git/service.js";
 import { commitMessage } from "../pipeline/stages.js";
-import { currentBranch, readRepoFile, readRepoTree } from "./code.js";
+import { currentBranch, readRepoFile, readRepoImage, readRepoTree } from "./code.js";
 import {
   gitDirKind,
   listWorktreePaths,
@@ -762,6 +762,17 @@ export function createRepoService({
       const file = await readRepoFile(repo.path, path);
       if (!file) throw new RepoFileNotFoundError(path);
       return file;
+    },
+
+    /**
+     * One working-copy image for the Code view's rendered Markdown;
+     * `RepoFileNotFoundError` when git doesn't list it or it isn't a servable image.
+     */
+    async codeImage(id: string, path: string): Promise<{ bytes: Buffer; contentType: string }> {
+      const repo = use(id);
+      const image = await readRepoImage(repo.path, path);
+      if (!image) throw new RepoFileNotFoundError(path);
+      return image;
     },
 
     /**

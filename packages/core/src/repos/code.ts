@@ -2,14 +2,27 @@ import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import {
   MAX_CODE_FILE_BYTES,
+  MAX_CODE_IMAGE_BYTES,
   type RepoFile,
   type RepoFileChange,
   type RepoTree,
 } from "@blackwall/shared";
 import { GitError, runGit } from "../git/service.js";
+import { IMAGE_TYPES } from "../pipeline/artifacts.js";
 
 /** Bytes searched for a NUL to tell a binary file from text, as git does. */
 const BINARY_SNIFF_BYTES = 8000;
+
+/**
+ * The image types the Code view's rendered Markdown may load from the repo, by
+ * extension. Unlike task artifacts these allow SVG: an `<img>` never runs an
+ * SVG's script, and opened directly the route's `default-src 'none'; sandbox`
+ * CSP and `nosniff` headers still block script and outside loads.
+ */
+const REPO_IMAGE_TYPES: Readonly<Record<string, string>> = {
+  ...IMAGE_TYPES,
+  svg: "image/svg+xml",
+};
 
 /**
  * Whether `path` is a plain repo-relative path the Code view may read: no NUL,
@@ -166,6 +179,38 @@ export async function readRepoFile(root: string, relPath: string): Promise<RepoF
   };
 }
 
+/**
+ * A repo image's bytes and content type, for `<img>` in the Code view's
+ * rendered Markdown. `null` when `relPath` is unsafe, not listed by git (e.g.
+ * ignored), not a known image type, a symlink, outside the repo, missing or
+ * over {@link MAX_CODE_IMAGE_BYTES}.
+ */
+export async function readRepoImage(
+  root: string,
+  relPath: string,
+): Promise<{ bytes: Buffer; contentType: string } | null> {
+  if (!isSafeCodePath(relPath)) return null;
+  const name = relPath.slice(relPath.lastIndexOf("/") + 1).toLowerCase();
+  const ext = /\.([a-z0-9]+)$/.exec(name)?.[1];
+  const contentType = ext === undefined ? undefined : REPO_IMAGE_TYPES[ext];
+  if (!contentType) return null;
+  const pathspec = [`:(literal)${relPath}`];
+  const [listed, changes] = await Promise.all([
+    listedFiles(root, pathspec),
+    statusOf(root, pathspec),
+  ]);
+  if (!listed.includes(relPath) && changes.get(relPath) === undefined) return null;
+
+  const full = join(root, relPath);
+  const info = await lstat(full).catch(() => null);
+  if (!info || info.isSymbolicLink() || !info.isFile()) return null;
+  if (!(await isInside(root, full))) return null;
+  if (info.size > MAX_CODE_IMAGE_BYTES) return null;
+  const bytes = await readCapped(full, info.size, MAX_CODE_IMAGE_BYTES);
+  if (bytes.length > MAX_CODE_IMAGE_BYTES) return null;
+  return { bytes, contentType };
+}
+
 /** Whether the real path of `path` lies inside the real path of `root`. */
 async function isInside(root: string, path: string): Promise<boolean> {
   try {
@@ -177,13 +222,13 @@ async function isInside(root: string, path: string): Promise<boolean> {
 }
 
 /**
- * The file's bytes, reading one byte past `size` (at most one past the size
- * cap) so a file that grew since `lstat` is noticed.
+ * The file's bytes, reading one byte past `size` (at most one past `cap`) so a
+ * file that grew since `lstat` is noticed.
  */
-async function readCapped(path: string, size: number): Promise<Buffer> {
+async function readCapped(path: string, size: number, cap = MAX_CODE_FILE_BYTES): Promise<Buffer> {
   const handle = await open(path, "r");
   try {
-    const buffer = Buffer.alloc(Math.min(size, MAX_CODE_FILE_BYTES) + 1);
+    const buffer = Buffer.alloc(Math.min(size, cap) + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     return buffer.subarray(0, bytesRead);
   } finally {
