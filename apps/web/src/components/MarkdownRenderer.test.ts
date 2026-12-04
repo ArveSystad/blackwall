@@ -106,6 +106,17 @@ describe("MarkdownRenderer", () => {
     expect(meta).not.toContain("text-prose");
   });
 
+  it("draws list markers in the solid h1 accent, not the faint rule mix", () => {
+    for (const [src, tag] of [
+      ["- a", "ul"],
+      ["1. a", "ol"],
+    ] as const) {
+      const cls = new RegExp(`<${tag} class="([^"]*)"`).exec(render(src))?.[1]?.split(" ") ?? [];
+      expect(cls).toContain("marker:text-md-h1");
+      expect(cls).not.toContain("marker:text-md-rule");
+    }
+  });
+
   it("draws fenced blocks in prose mono with the accent line", () => {
     const pre = /<pre class="([^"]*)"/.exec(render("```\nplain\n```"))?.[1]?.split(" ") ?? [];
     expect(pre).toEqual(

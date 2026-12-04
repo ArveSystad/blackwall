@@ -326,8 +326,8 @@ const components: Components = {
   h5: styled("h5", minorHeading),
   h6: styled("h6", minorHeading),
   p: styled("p", "m-0"),
-  ul: styled("ul", "m-0 flex list-disc flex-col gap-1.5 pl-[18px] marker:text-md-rule"),
-  ol: styled("ol", "m-0 flex list-decimal flex-col gap-1.5 pl-[18px] marker:text-md-rule"),
+  ul: styled("ul", "m-0 flex list-disc flex-col gap-1.5 pl-[18px] marker:text-md-h1"),
+  ol: styled("ol", "m-0 flex list-decimal flex-col gap-1.5 pl-[18px] marker:text-md-h1"),
   pre: function Pre(props) {
     const illustrations = useContext(Illustrations);
     const block = illustrations ? fence(props.node) : null;

@@ -60,7 +60,7 @@ conflict instead of silently picking one.
 | Severity Critical / High / Medium / Low | `--sev-*` | #ff4d5e / #ff8b3d / #f2c14e / #8e9dbc | #cf2236 / #c2530a / #9a6d00 / #5a6880 |
 | Diff add / del | `--diff-add-*` / `--diff-del-*` | plain GitHub-style green/red | same |
 | Syntax colours (Code view only): keyword / string / number / function / type / attr / comment / meta | `--syntax-*` | #ff8ad8 / #ffe08a / #c3a6ff / #5ce8f0 / #7df0d0 / #b8b0ff / #7a7599 / `--fg-muted` | #b0127a / #8a6200 / #6b46c1 / #0a7685 / #08735f / #4b3fc0 / #8a8a99 / `--fg-muted` |
-| Rendered Markdown accents: h1 / h2 / h3 / inline code / rule (h1 underline, fence frame, quote bar, list markers, `hr`) | `--md-*` | #c3a6ff / #5ce8f0 / #ff8ad8 / #ffe08a / h1 35% (`color-mix`) | #6b46c1 / #0a7685 / #b0127a / #8a6200 / h1 30% |
+| Rendered Markdown accents: h1 / h2 / h3 / inline code / rule (h1 underline, fence frame, quote bar, `hr`; list markers use solid h1) | `--md-*` | #c3a6ff / #5ce8f0 / #ff8ad8 / #ffe08a / h1 35% (`color-mix`) | #6b46c1 / #0a7685 / #b0127a / #8a6200 / h1 30% |
 | Empty-pane and Stats backdrop lines / glow (decoration only) | `--grid-line` / `--grid-glow` | primary 44% / cyan 24% (`color-mix`) | border-strong 80% / none |
 | Stats headline number and chart bars (`shadow-glow-done`, `text-shadow-glow-done`) | `--glow-done` / `--glow-text-done` | `--st-done` ring + 14px glow / 10px text glow | 1px #1a7f37 border + 3px tinted ring / none |
 
