@@ -4,6 +4,8 @@ import {
   changeLetter,
   fileLines,
   filterChanged,
+  isMarkdownPath,
+  markdownForView,
   type FileTreeNode,
 } from "./code-view";
 
@@ -115,5 +117,53 @@ describe("fileLines", () => {
 
   it("is empty for an empty file", () => {
     expect(fileLines({ change: null, content: "", diff: null })).toEqual([]);
+  });
+});
+
+describe("isMarkdownPath", () => {
+  it("matches .md and .markdown files in any case", () => {
+    expect(isMarkdownPath("README.md")).toBe(true);
+    expect(isMarkdownPath("docs/A.MARKDOWN")).toBe(true);
+    expect(isMarkdownPath("skills/x/SKILL.md")).toBe(true);
+  });
+
+  it("rejects other files and bare names", () => {
+    expect(isMarkdownPath("notes.txt")).toBe(false);
+    expect(isMarkdownPath("md")).toBe(false);
+    expect(isMarkdownPath(".md")).toBe(false);
+  });
+});
+
+describe("markdownForView", () => {
+  it("turns front matter into a yaml fence before the body", () => {
+    expect(markdownForView("---\nname: x\ndescription: y\n---\n# Title\n")).toBe(
+      "```yaml\nname: x\ndescription: y\n```\n\n# Title\n",
+    );
+  });
+
+  it("handles CRLF line endings", () => {
+    expect(markdownForView("---\r\nname: x\r\n---\r\n# Title\r\n")).toBe(
+      "```yaml\nname: x\n```\n\n# Title\r\n",
+    );
+  });
+
+  it("skips a leading BOM", () => {
+    expect(markdownForView(String.fromCharCode(0xfeff) + "---\na: 1\n---\nBody")).toBe(
+      "```yaml\na: 1\n```\n\nBody",
+    );
+  });
+
+  it("leaves content without front matter unchanged", () => {
+    expect(markdownForView("# Title\n\n---\n\nMore")).toBe("# Title\n\n---\n\nMore");
+  });
+
+  it("leaves a leading rule with no closing line unchanged", () => {
+    expect(markdownForView("---\n# Title\nText")).toBe("---\n# Title\nText");
+  });
+
+  it("uses a fence longer than any backtick run inside", () => {
+    expect(markdownForView("---\nexample: ````js\n---\nBody")).toBe(
+      "`````yaml\nexample: ````js\n`````\n\nBody",
+    );
   });
 });

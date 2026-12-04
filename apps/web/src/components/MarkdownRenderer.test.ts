@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { markdownForView } from "../code-view";
 import { MarkdownRenderer } from "./MarkdownRenderer";
 import { createMermaidRenderer, setMermaidRendererForTests } from "./mermaid-diagram";
 
@@ -168,5 +169,15 @@ describe("MarkdownRenderer illustrations", () => {
       expect(html).toContain("language-mermaid");
       expect(html).not.toContain("<img");
     });
+  });
+});
+
+describe("MarkdownRenderer with front matter", () => {
+  it("shows a Markdown file's front matter as a yaml block above the body", () => {
+    const html = renderToStaticMarkup(
+      createElement(MarkdownRenderer, { children: markdownForView("---\na: 1\n---\n# Hi") }),
+    );
+    expect(html).toContain("language-yaml");
+    expect(html).toContain("<h1");
   });
 });

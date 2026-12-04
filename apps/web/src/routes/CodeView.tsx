@@ -13,6 +13,7 @@ import {
   FileIcon,
   FolderIcon,
 } from "../components/icons";
+import { Markdown } from "../components/Markdown";
 import { Segmented } from "../components/Segmented";
 import { DiffStat } from "../components/task/DiffPanel";
 import { Button } from "../components/ui/button";
@@ -21,6 +22,8 @@ import {
   changeLetter,
   fileLines,
   filterChanged,
+  isMarkdownPath,
+  markdownForView,
   type FileTreeNode,
 } from "../code-view";
 import { cn } from "../lib/utils";
@@ -28,6 +31,7 @@ import { repoCodeFileQuery, repoCodeTreeQuery, reposQuery } from "../query";
 import { highlightLines } from "../syntax";
 
 type Filter = "all" | "changed";
+type MarkdownMode = "rendered" | "source";
 
 /**
  * The selected repo's working copy: a file tree on the left, the picked file
@@ -41,6 +45,8 @@ export function CodeView({ repoId, file }: { repoId: string; file: string | unde
   const tree = useQuery(repoCodeTreeQuery(repoId));
   const [filter, setFilter] = useState<Filter>("all");
   const [committing, setCommitting] = useState(false);
+  // Here rather than in FilePane, which is keyed by file, so the choice carries across files.
+  const [markdownMode, setMarkdownMode] = useState<MarkdownMode>("rendered");
 
   const changed = tree.data?.files.filter((f) => f.change !== null).length ?? 0;
 
@@ -115,7 +121,13 @@ export function CodeView({ repoId, file }: { repoId: string; file: string | unde
         </div>
         <div className="flex min-w-0 flex-1 flex-col">
           {file ? (
-            <FilePane key={file} repoId={repoId} path={file} />
+            <FilePane
+              key={file}
+              repoId={repoId}
+              path={file}
+              markdownMode={markdownMode}
+              onMarkdownModeChange={setMarkdownMode}
+            />
           ) : (
             <EmptyState title="Nothing on screen">Pick a file to read it.</EmptyState>
           )}
@@ -344,8 +356,22 @@ function changeTone(change: RepoFile["change"]): string {
   return "text-needs";
 }
 
-/** The picked file: its path, change and stats, then its lines with changes inline. */
-function FilePane({ repoId, path }: { repoId: string; path: string }) {
+/**
+ * The picked file: its path, change and stats, then its lines with changes
+ * inline. Markdown files show formatted by default, with a Rendered / Source
+ * switch in the header to get the line view back.
+ */
+function FilePane({
+  repoId,
+  path,
+  markdownMode,
+  onMarkdownModeChange,
+}: {
+  repoId: string;
+  path: string;
+  markdownMode: MarkdownMode;
+  onMarkdownModeChange: (mode: MarkdownMode) => void;
+}) {
   const file = useQuery(repoCodeFileQuery(repoId, path));
   const lines = useMemo(() => (file.data ? fileLines(file.data) : []), [file.data]);
   const tokens = useMemo(() => highlightLines(lines, path), [lines, path]);
@@ -355,6 +381,13 @@ function FilePane({ repoId, path }: { repoId: string; path: string }) {
       deletions: lines.filter((line) => line.kind === "del").length,
     }),
     [lines],
+  );
+  const content = file.data?.kind === "text" ? file.data.content : null;
+  const markdown = isMarkdownPath(path) && !!content;
+  const markdownRendered = markdown && markdownMode === "rendered";
+  const rendered = useMemo(
+    () => (markdown && content ? markdownForView(content) : ""),
+    [markdown, content],
   );
 
   return (
@@ -369,8 +402,29 @@ function FilePane({ repoId, path }: { repoId: string; path: string }) {
           </span>
         )}
         {file.data?.change && <DiffStat {...stat} />}
+        {markdown && (
+          <>
+            <span className="flex-1" />
+            {/* Negative margin keeps the 30px control inside the row's 24px content box. */}
+            <Segmented
+              label="Markdown view"
+              value={markdownMode}
+              onChange={onMarkdownModeChange}
+              options={[
+                { value: "rendered", label: "Rendered" },
+                { value: "source", label: "Source" },
+              ]}
+              className="-my-[3px] shrink-0 self-center"
+            />
+          </>
+        )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto p-3">
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col overflow-auto",
+          markdownRendered ? "px-5 py-4" : "p-3",
+        )}
+      >
         {file.isPending ? (
           <EmptyState key="loading" role="status" title="Reading the file…" />
         ) : file.isError ? (
@@ -390,6 +444,10 @@ function FilePane({ repoId, path }: { repoId: string; path: string }) {
           <EmptyState title="Symlink">Not followed.</EmptyState>
         ) : lines.length === 0 ? (
           <EmptyState title="Empty file" />
+        ) : markdownRendered ? (
+          <Markdown illustrations className="max-w-[80ch] break-words">
+            {rendered}
+          </Markdown>
         ) : (
           <DiffView lines={lines} tokens={tokens ?? undefined} className="text-[12.5px]" />
         )}

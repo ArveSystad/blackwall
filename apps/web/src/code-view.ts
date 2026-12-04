@@ -1,4 +1,5 @@
 import type { RepoFile, RepoFileChange, RepoTreeFile } from "@blackwall/shared";
+import { languageFor } from "./syntax";
 import { parseDiff, type DiffLine } from "./task-view";
 
 /** A file or folder in the Code view's tree. */
@@ -109,4 +110,31 @@ export function fileLines(file: Pick<RepoFile, "change" | "content" | "diff">): 
 
 function stripCr(text: string): string {
   return text.endsWith("\r") ? text.slice(0, -1) : text;
+}
+
+/** Whether the Code view can show the file as rendered Markdown (`.md`, `.markdown`). */
+export function isMarkdownPath(path: string): boolean {
+  return languageFor(path) === "markdown";
+}
+
+/**
+ * A Markdown file's text ready for rendering. A leading YAML front-matter block
+ * (`---` on the first line, closed by a later `---` line) becomes a ```yaml
+ * fence, so it doesn't read as a rule and a heading. The fence is longer than
+ * any backtick run inside the block. Anything else comes back unchanged.
+ */
+export function markdownForView(content: string): string {
+  const text = content.charCodeAt(0) === 0xfeff ? content.slice(1) : content;
+  const lines = text.split("\n");
+  if (stripCr(lines[0] ?? "") !== "---") return content;
+  const close = lines.findIndex((line, i) => i > 0 && stripCr(line) === "---");
+  if (close === -1) return content;
+  const yaml = lines.slice(1, close).map(stripCr);
+  const longest = Math.max(
+    0,
+    ...yaml.flatMap((line) => line.match(/`+/g) ?? []).map((run) => run.length),
+  );
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  const body = lines.slice(close + 1).join("\n");
+  return [`${fence}yaml`, ...yaml, fence, "", body].join("\n");
 }
