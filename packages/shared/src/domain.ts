@@ -12,7 +12,7 @@ import { remoteRepoSlug } from "./remote.js";
 // ---------------------------------------------------------------------------
 
 export const CONNECTION_KINDS = ["github", "jira"] as const;
-export const AGENT_CLIS = ["claude", "copilot", "opencode"] as const;
+export const AGENT_CLIS = ["claude", "copilot"] as const;
 export const ORIGIN_KINDS = ["jira-issue", "github-pr", "github-issue", "free-text"] as const;
 /** How a GitHub PR task treats the PR: work on it, or only review it. */
 export const PR_MODES = ["work", "review"] as const;
@@ -775,7 +775,7 @@ export const repoSchema = z.object({
   agentTrust: agentTrustLevelSchema,
   /** Trusted only: implement steps also start the repo's project MCP servers. */
   trustProjectMcp: z.boolean(),
-  /** Trusted only: implement steps also run the repo's project hooks (OpenCode: plugins). */
+  /** Trusted only: implement steps also run the repo's project hooks. */
   trustProjectHooks: z.boolean(),
   createdAt: timestamp,
   updatedAt: timestamp,
@@ -1019,7 +1019,7 @@ export type RepoScanResult = z.infer<typeof repoScanResultSchema>;
 
 /**
  * Extra permission rules for one agent, in its CLI's own syntax (Claude:
- * `Bash(npm test:*)`, Copilot: `shell(npm test)`, OpenCode: `bash(npm test*)`).
+ * `Bash(npm test:*)`, Copilot: `shell(npm test)`).
  * Added on top of the stage's permission profile; deny rules always win, so an
  * allow cannot undo a built-in deny.
  */
@@ -1041,7 +1041,6 @@ export type AgentModels = z.infer<typeof agentModelsSchema>;
 export const AGENT_EFFORT_LEVELS: Record<AgentCli, readonly string[]> = {
   claude: ["low", "medium", "high", "xhigh", "max"],
   copilot: ["low", "medium", "high", "xhigh", "max"],
-  opencode: [],
 };
 
 /**
@@ -1098,55 +1097,11 @@ function refineModelEfforts(
   }
 }
 
-/** OpenCode permission keys a rule may name; `bash` also takes a command glob. */
-export const OPENCODE_TOOLS = [
-  "read",
-  "grep",
-  "glob",
-  "list",
-  "edit",
-  "todowrite",
-  "todoread",
-  "webfetch",
-  "websearch",
-  "codesearch",
-  "task",
-  "skill",
-  "lsp",
-  "external_directory",
-  "bash",
-] as const;
-
-/**
- * One OpenCode permission rule: a tool key from {@link OPENCODE_TOOLS},
- * `bash(<glob>)` for matching shell commands, or `task(<glob>)` for matching
- * sub-agent names. OpenCode rules become config, not flags, so unlike Claude's
- * and Copilot's they are checked here.
- */
-export const opencodeRuleSchema = z.union([
-  z.enum(OPENCODE_TOOLS),
-  z.string().regex(/^bash\(.+\)$/),
-  z.string().regex(/^task\(.+\)$/),
-]);
-
-const OPENCODE_RULE_HELP = `OpenCode rules are a tool name (${OPENCODE_TOOLS.join(", ")}) bash(<glob>) or task(<agent>), e.g. bash(npm test*) or task(blackwall-worker)`;
-
 /** Permission overrides per CLI, since each CLI has its own rule syntax. */
-export const agentPermissionOverridesSchema = z
-  .partialRecord(agentCliSchema, permissionOverridesSchema)
-  .superRefine((overrides, ctx) => {
-    for (const kind of ["allow", "deny"] as const) {
-      overrides.opencode?.[kind]?.forEach((rule, index) => {
-        if (!opencodeRuleSchema.safeParse(rule).success) {
-          ctx.addIssue({
-            code: "custom",
-            path: ["opencode", kind, index],
-            message: `Invalid OpenCode rule "${rule}". ${OPENCODE_RULE_HELP}`,
-          });
-        }
-      });
-    }
-  });
+export const agentPermissionOverridesSchema = z.partialRecord(
+  agentCliSchema,
+  permissionOverridesSchema,
+);
 export type AgentPermissionOverrides = z.infer<typeof agentPermissionOverridesSchema>;
 
 /**

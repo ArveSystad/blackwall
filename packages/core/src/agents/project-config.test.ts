@@ -9,13 +9,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   claudeProjectHooks,
   claudeProjectInstructions,
   frontmatter,
-  opencodeProject,
   prepareClaudeProjectPlugin,
   projectMcp,
   stripJsonc,
@@ -39,9 +38,6 @@ function canLinkDirs(): boolean {
     rmSync(dir, { recursive: true, force: true });
   }
 }
-
-/** Forward-slash form of a path, for comparing paths across platforms. */
-const slashed = (path: string) => path.replace(/\\/g, "/");
 
 describe("stripJsonc", () => {
   it("drops comments and trailing commas, keeping // inside strings", () => {
@@ -230,75 +226,6 @@ describe("project config files", () => {
 
     it("returns no fields and the whole text without frontmatter", () => {
       expect(frontmatter("Just text")).toEqual({ fields: {}, body: "Just text" });
-    });
-  });
-
-  describe("opencodeProject", () => {
-    it("merges the mcp and plugin entries of both config files, JSON and JSONC", async () => {
-      write(
-        join(repo, "opencode.json"),
-        JSON.stringify({ mcp: { db: { type: "local" } }, plugin: ["p1"] }),
-      );
-      write(
-        join(repo, ".opencode", "opencode.jsonc"),
-        `{
-  // extra servers
-  "mcp": { "docs": { "type": "remote" } },
-  "plugin": ["p2", "p1",],
-}`,
-      );
-      const project = await opencodeProject(repo);
-      expect(project.mcp).toEqual({ db: { type: "local" }, docs: { type: "remote" } });
-      expect(project.plugin).toEqual(["p1", "p2"]);
-    });
-
-    it("reads sub-agents from .opencode/agent, with their description and model", async () => {
-      write(
-        join(repo, ".opencode", "agent", "reviewer.md"),
-        "---\ndescription: Reviews the diff\nmodel: acme/small\n---\nReview the diff.\n",
-      );
-      write(join(repo, ".opencode", "agent", "terse.md"), "---\nmodel: acme/tiny\n---\nBe brief.");
-      write(join(repo, ".opencode", "agent", "empty.md"), "---\ndescription: No body\n---\n   ");
-      write(join(repo, ".opencode", "agent", "notes.txt"), "not an agent");
-      const project = await opencodeProject(repo);
-      expect(project.agents).toEqual({
-        reviewer: {
-          description: "Reviews the diff",
-          prompt: "Review the diff.",
-          model: "acme/small",
-        },
-        terse: { description: "terse", prompt: "Be brief.", model: "acme/tiny" },
-      });
-    });
-
-    it("lists the instruction files that exist, as absolute paths", async () => {
-      write(join(repo, "AGENTS.md"), "Agents.");
-      write(join(repo, "CLAUDE.md"), "Claude.");
-      const project = await opencodeProject(repo);
-      expect(project.instructions.map((path) => basename(path))).toEqual([
-        "AGENTS.md",
-        "CLAUDE.md",
-      ]);
-      expect(project.instructions.every((path) => isAbsolute(path))).toBe(true);
-    });
-
-    it("lists only the skill folders that exist", async () => {
-      write(join(repo, ".claude", "skills", "probe", "SKILL.md"), "x");
-      mkdirSync(join(repo, ".agents", "skills"), { recursive: true });
-      const project = await opencodeProject(repo);
-      expect(
-        project.skillPaths.map((path) => slashed(path).split("/").slice(-2).join("/")),
-      ).toEqual([".claude/skills", ".agents/skills"]);
-    });
-
-    it("is empty for a repo without any of it", async () => {
-      expect(await opencodeProject(repo)).toEqual({
-        agents: {},
-        instructions: [],
-        skillPaths: [],
-        mcp: {},
-        plugin: [],
-      });
     });
   });
 });

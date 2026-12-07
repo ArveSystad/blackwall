@@ -1,6 +1,6 @@
 # blackwall
 
-A local, single-user, browser-based control room for coding agents. blackwall runs Claude Code, GitHub Copilot CLI and OpenCode as headless subprocesses against your own git repos. Tasks come from Jira Cloud issues, GitHub/GHE pull requests (Work on PR or Review PR), GitHub/GHE issues or Blackwall tasks you write yourself (free text).
+A local, single-user, browser-based control room for coding agents. blackwall runs Claude Code and GitHub Copilot CLI as headless subprocesses against your own git repos. Tasks come from Jira Cloud issues, GitHub/GHE pull requests (Work on PR or Review PR), GitHub/GHE issues or Blackwall tasks you write yourself (free text).
 
 Agents plan, grill, implement and review each other's work, on any of the CLIs. You approve the plan, answer the questions only you can answer, triage the findings and confirm every outbound action.
 
@@ -33,7 +33,7 @@ Inform ──► Plan review / grill ──► [human plan approval] ──► I
 - Critical and High findings loop back to the implementer, for at most 3 fix rounds before escalating to you. Every Critical, High and Medium finding, including ones from earlier rounds, needs your call before Finish: the task stops at triage until you force fix or ignore each Medium one, and Accept as is and Finish also wait until every such finding is decided. In an autonomous repo the planner makes those calls during Aggregate and records its reasons.
 - Reviewers are read-only. Implementers can edit and use the shell but cannot reach remotes.
 - The Security reviewer follows the [OWASP Secure Agent Playbook](https://github.com/OWASP/secure-agent-playbook). Blackwall ships a pinned copy and puts it in each task's `.blackwall/playbooks/` before code review, so nothing needs installing on any CLI.
-- Claude Code, Copilot CLI and OpenCode agents can hand narrow jobs to a cheaper `blackwall-worker` sub-agent (Haiku on Claude Code, `claude-haiku-5.5` on Copilot, and on OpenCode Haiku for `anthropic/` and `github-copilot/` models, otherwise the run's own model) that gets only a short brief. Implementers get one that can edit; planners and reviewers get a read-only one for fact-finding, such as locating code or reading a reference repo. The repo chat, voice commands and memory backfill get none. Running sub-agents show as small dots beside their task's dot on the home grid, and their work shows nested, collapsed, under the call that started them in Agent output.
+Claude Code and Copilot CLI agents can hand narrow jobs to a cheaper `blackwall-worker` sub-agent (Haiku on Claude Code, `claude-haiku-5.5` on Copilot) that gets only a short brief. Implementers get one that can edit; planners and reviewers get a read-only one for fact-finding, such as locating code or reading a reference repo. The repo chat, voice commands and memory backfill get none. Running sub-agents show as small dots beside their task's dot on the home grid, and their work shows nested, collapsed, under the call that started them in Agent output.
 - A per-repo backlog with an auto-runner that respects concurrency caps and CLI usage limits. When the repo's local default branch has commits its origin counterpart doesn't (for example after free-text tasks merge into it), the Backlog header offers a confirmed "Push N commits to <branch>". The Push button itself never fetches or forces; `origin/<branch>` is refreshed when tasks start new work. A repo can go Autonomous (after a confirmation): its backlog tasks then answer their own questions, approve their own plans and triage, merge into the local default branch and create their follow-ups, all locally; it never pushes or opens PRs.
 - A task can propose follow-up tasks, in its own repo or another registered one. You pick which to create at finish; they land in the backlog as waiting items. An analysis-only task can deliver just these follow-ups.
 - Work that spans the task's repo and its reference repos can be split into subtasks, one per repo. You approve the plan once; each subtask then runs in its own repo in parallel, and the main task waits for them, listed under it in the sidebar. When all are done it finishes, or, for a GitHub or Jira issue, offers one comment on the issue listing the subtasks' pull requests.
@@ -78,7 +78,6 @@ Third-party content: the OWASP Secure Agent Playbook in `packages/core/playbooks
 - At least one agent CLI, installed and logged in:
   - [Claude Code](https://code.claude.com) (`claude`)
   - [GitHub Copilot CLI](https://docs.github.com/en/copilot) (`copilot`)
-  - [OpenCode](https://opencode.ai) (`opencode`)
 
 ## Running
 

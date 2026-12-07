@@ -284,10 +284,14 @@ describe("repo service", () => {
     expect(service.update(repo.id, { name: "App" }).cliEnv).toEqual({
       claude: { CLAUDE_CONFIG_DIR: "/b", X: " y " },
     });
-    expect(
-      service.update(repo.id, { cliEnv: { opencode: { XDG_DATA_HOME: "/d" } } }).cliEnv,
-    ).toEqual({ opencode: { XDG_DATA_HOME: "/d" } });
+    expect(service.update(repo.id, { cliEnv: { copilot: { COPILOT_HOME: "/d" } } }).cliEnv).toEqual(
+      { copilot: { COPILOT_HOME: "/d" } },
+    );
     expect(() => service.update(repo.id, { cliEnv: { claude: { "A-B": "x" } } })).toThrow(
+      InvalidRepoError,
+    );
+    // OpenCode is no longer a supported CLI.
+    expect(() => service.update(repo.id, { cliEnv: { opencode: { X: "y" } } } as never)).toThrow(
       InvalidRepoError,
     );
     expect(service.update(repo.id, { defaultOrigin: "github-pr" })).toMatchObject({

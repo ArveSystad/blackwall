@@ -32,7 +32,7 @@ production code, and they predate parts of the app (see [Drift between mockups a
 - Every radius is 0. Corners are chamfered (8px top-left and bottom-right; 5px on pills; 3px on checkboxes), and focus is a 2px cyan frame line.
 - In the app, the theme follows the device's light/dark setting (dark when there is none). The top bar toggle or `T` flips it until the next device switch; long-pressing the toggle locks or unlocks the current theme per browser.
 - The UI is keyboard-first: N new task, / filter, C chat, Ctrl+K (⌘K) search, T theme, ⌘↵ to confirm, F/I to force fix or ignore a finding, J/K to move in the Backlog.
-- The "CC", "CP" and "OC" tiles are placeholders for the real Claude Code, Copilot CLI and OpenCode icons.
+- The "CC" and "CP" tiles are placeholders for the real Claude Code and Copilot CLI icons.
 - Fonts: Geist (UI), Geist Mono (code, paths, branches, hashes), Chakra Petch (wordmark and display headings only).
 
 ## Drift between mockups and app
@@ -47,4 +47,3 @@ The app (`apps/web/src`) wins wherever these differ. As of `295dafe`:
 - **Inbox footer:** the button reads "Archive N done" (title "Archive all done tasks").
 - **Keyboard:** the inbox has no J/K or G N bindings (J/K move in the Backlog only), and there is no `O` or `?` binding.
 - **Screens with no mockup:** Backlog and Archive, Stats, Chat, Search palette, Review requests, Assigned issues, Active agents, and the home grid with agent dots.
-- **Agents:** OpenCode (`OC`, `--opencode`) sits beside CC and CP.

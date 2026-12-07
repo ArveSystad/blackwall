@@ -10,9 +10,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, extname, isAbsolute, join, relative } from "node:path";
+import { extname, isAbsolute, join, relative } from "node:path";
 import { isObject, type Json } from "./adapters/json.js";
-import type { OpencodeProject } from "./permissions.js";
 
 /*
  * What a Trusted run reads from the repo itself: its skills, sub-agents,
@@ -235,71 +234,4 @@ export function frontmatter(text: string): { fields: Record<string, string>; bod
     fields[pair[1]!] = pair[2]!.trim().replace(/^(["'])(.*)\1$/, "$2");
   }
   return { fields, body: match[2]! };
-}
-
-/** OpenCode's project config files, both places and both syntaxes. */
-const OPENCODE_CONFIG_FILES = [
-  "opencode.json",
-  "opencode.jsonc",
-  join(".opencode", "opencode.json"),
-  join(".opencode", "opencode.jsonc"),
-];
-
-const OPENCODE_AGENT_DIRS = [join(".opencode", "agent"), join(".opencode", "agents")];
-
-/** Skill folders OpenCode reads in a project, besides the user's own. */
-const OPENCODE_SKILL_DIRS = [
-  join(".opencode", "skill"),
-  join(".opencode", "skills"),
-  join(".claude", "skills"),
-  join(".agents", "skills"),
-];
-
-const INSTRUCTION_FILES = ["AGENTS.md", "CLAUDE.md"];
-
-/**
- * What a Trusted OpenCode run takes from the repo, read here because the run
- * disables the project's own config: the `mcp` and `plugin` entries of its
- * config, its sub-agents, its instruction files and its skill folders.
- */
-export async function opencodeProject(cwd: string): Promise<OpencodeProject> {
-  const mcp: Record<string, unknown> = {};
-  const plugin: string[] = [];
-  for (const rel of OPENCODE_CONFIG_FILES) {
-    const config = await readJson(cwd, rel);
-    if (!isObject(config)) continue;
-    if (isObject(config.mcp)) Object.assign(mcp, config.mcp);
-    if (Array.isArray(config.plugin)) {
-      plugin.push(...config.plugin.filter((p): p is string => typeof p === "string"));
-    }
-  }
-  const agents: OpencodeProject["agents"] = {};
-  for (const rel of OPENCODE_AGENT_DIRS) {
-    const dir = await dirInside(cwd, rel);
-    if (!dir) continue;
-    for (const entry of await readdir(dir)) {
-      if (extname(entry) !== ".md") continue;
-      const path = await fileInside(cwd, join(rel, entry));
-      if (!path) continue;
-      const { fields, body } = frontmatter(await readFile(path, "utf8"));
-      const name = basename(entry, ".md");
-      if (!/^[\w.-]+$/.test(name) || !body.trim()) continue;
-      agents[name] = {
-        description: fields.description || name,
-        prompt: body.trim(),
-        ...(fields.model ? { model: fields.model } : {}),
-      };
-    }
-  }
-  const instructions: string[] = [];
-  for (const rel of INSTRUCTION_FILES) {
-    const path = await fileInside(cwd, rel);
-    if (path) instructions.push(path);
-  }
-  const skillPaths: string[] = [];
-  for (const rel of OPENCODE_SKILL_DIRS) {
-    const path = await dirInside(cwd, rel);
-    if (path) skillPaths.push(path);
-  }
-  return { agents, instructions, skillPaths, mcp, plugin: [...new Set(plugin)] };
 }

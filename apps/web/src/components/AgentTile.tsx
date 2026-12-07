@@ -13,15 +13,10 @@ const TILES: Record<AgentCli, { mark: string; tone: string; accent: string }> = 
     tone: "text-copilot bg-copilot/18 [--bw-chamfer-line:color-mix(in_oklab,var(--copilot)_40%,transparent)]",
     accent: "text-copilot",
   },
-  opencode: {
-    mark: "OC",
-    tone: "text-opencode bg-opencode/18 [--bw-chamfer-line:color-mix(in_oklab,var(--opencode)_40%,transparent)]",
-    accent: "text-opencode",
-  },
 };
 
 /**
- * Agent identity tile. CC/CP/OC are placeholders until the real CLI marks are added.
+ * Agent identity tile. CC/CP are placeholders until the real CLI marks are added.
  * `envNames` are the variables the task's repo sets for this CLI (see `cliEnvNames`):
  * when any are set, a small glowing `*` marks the top-right corner and the tooltip
  * lists their names, never their values. The marker sits on an unclipped wrapper,

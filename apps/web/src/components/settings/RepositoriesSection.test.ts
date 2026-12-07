@@ -93,7 +93,7 @@ describe("RepoEditor", () => {
     );
     expect(html).toContain("Environment variables");
     expect(html).toContain("CLAUDE_CONFIG_DIR=C:\\Users\\me\\.claude-b");
-    expect(html.match(/>Test<\/button>/g)).toHaveLength(3);
+    expect(html.match(/>Test<\/button>/g)).toHaveLength(2);
   });
 
   it("offers to finish a rename that stopped partway after its folder moved", () => {

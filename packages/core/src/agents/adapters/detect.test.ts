@@ -28,8 +28,8 @@ describe("detectCli", () => {
   });
 
   it("reports a missing CLI", async () => {
-    const status = await detectCli("opencode", { command: "blackwall-no-such-cli" });
-    expect(status).toMatchObject({ cli: "opencode", installed: false, version: null });
+    const status = await detectCli("copilot", { command: "blackwall-no-such-cli" });
+    expect(status).toMatchObject({ cli: "copilot", installed: false, version: null });
     expect(status.error).toContain("not found");
   });
 
@@ -47,8 +47,8 @@ describe("detectCli", () => {
       const env = Object.fromEntries(
         Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"),
       );
-      const status = await detectCli("opencode", { command: "fake", env: { ...env, PATH: dir } });
-      expect(status).toEqual({ cli: "opencode", installed: true, version: "9.8.7", error: null });
+      const status = await detectCli("copilot", { command: "fake", env: { ...env, PATH: dir } });
+      expect(status).toEqual({ cli: "copilot", installed: true, version: "9.8.7", error: null });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

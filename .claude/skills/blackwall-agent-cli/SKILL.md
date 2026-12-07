@@ -1,7 +1,7 @@
 ---
 name: blackwall-agent-cli
 description: >
-  How blackwall drives Claude Code, GitHub Copilot CLI and OpenCode headlessly: adapters, CLI flags, JSONL
+  How blackwall drives Claude Code and GitHub Copilot CLI headlessly: adapters, CLI flags, JSONL
   event parsing, normalized events, permission profiles, role prompts, seed agents, structured
   output and rate-limit detection. Use for ANY change in packages/core/src/agents/ — adding or
   changing a CLI flag, parsing a new event, changing permissions or what reviewers/implementers may
@@ -12,7 +12,7 @@ description: >
 
 # blackwall agent CLIs
 
-blackwall spawns Claude Code, Copilot CLI and OpenCode headless inside the task worktree and normalizes their
+blackwall spawns Claude Code and Copilot CLI headless inside the task worktree and normalizes their
 JSONL output into one event stream. Every agent must behave the same on either CLI: same events,
 same structured results, same permission boundary. All paths below are under
 `packages/core/src/agents/`.
@@ -87,7 +87,7 @@ and env. Locked is today's sandbox and every caller defaults to it (`LOCKED_TRUS
   cmd and sh read it the same) and refuses `"`, `---
 name: blackwall-agent-cli
 description: >
-  How blackwall drives Claude Code, GitHub Copilot CLI and OpenCode headlessly: adapters, CLI flags, JSONL
+  How blackwall drives Claude Code and GitHub Copilot CLI headlessly: adapters, CLI flags, JSONL
   event parsing, normalized events, permission profiles, role prompts, seed agents, structured
   output and rate-limit detection. Use for ANY change in packages/core/src/agents/ — adding or
   changing a CLI flag, parsing a new event, changing permissions or what reviewers/implementers may
@@ -98,7 +98,7 @@ description: >
 
 # blackwall agent CLIs
 
-blackwall spawns Claude Code, Copilot CLI and OpenCode headless inside the task worktree and normalizes their
+blackwall spawns Claude Code and Copilot CLI headless inside the task worktree and normalizes their
 JSONL output into one event stream. Every agent must behave the same on either CLI: same events,
 same structured results, same permission boundary. All paths below are under
 `packages/core/src/agents/`.
@@ -154,7 +154,6 @@ far, cumulative (not a delta). It is opt-in because the pipeline engine stores e
 - **Copilot:** top-level `assistant.message_delta` lines (ephemeral), buffered per `messageId`, give
   `{ json: false }` (the message's prose, which may end in the fenced block). Sub-agent and
   reasoning deltas are dropped. Fixture: `copilot/chat-partial.jsonl`.
-- **OpenCode:** none; it prints text parts only once complete.
 - `withStructuredOutput` drops the repair turn's `partial` events: its text is no answer draft.
 
 ## Permissions
@@ -179,26 +178,20 @@ far, cumulative (not a delta). It is opt-in because the pipeline engine stores e
   `--additional-mcp-config @<cwd>/.mcp.json`. No per-run isolation from `~/.copilot` exists without
   hiding the login, so `TRUSTED_LOADS_GLOBAL_CONFIG` lists Copilot. Unrestricted: `--no-ask-user
   --allow-all`; implementers keep the worker plugin.
-- **OpenCode:** Trusted keeps `OPENCODE_DISABLE_PROJECT_CONFIG=1` and the mirrored config home, adds
-  `OPENCODE_DISABLE_EXTERNAL_SKILLS=1` (else it loads `~/.claude/skills` and `~/.agents/skills`)
-  and injects `opencodeProject`: `skills.paths`, `instructions`, the repo's agents with the run's
-  permission, and for implementers `mcp` / `plugin` when on. Skills grant no permissions.
-  Unrestricted drops the project-config switch and the config home and allows `*`.
 - **Harness MCP (`AgentPermissions.harnessMcp`):** blackwall's own HTTP MCP server
   (`{ name: "blackwall", url, headers, tools }`, served at `/mcp` with a per-turn bearer token).
   Only voice turns set it, at any trust level. Claude: inline JSON
   `{mcpServers:{blackwall:{type:"http",url,headers}}}` as one more `--mcp-config` value (after a
   project `.mcp.json`, still `--strict-mcp-config`) plus `mcp__blackwall__<tool>` in
   `--allowedTools`. Copilot: `--additional-mcp-config <inline JSON>` (the server also lists its
-  `tools`) plus `--allow-tool=blackwall(<tool>)`. OpenCode: `mcp.blackwall = { type: "remote", url,
-  headers, enabled: true }` plus `permission["blackwall_<tool>"] = "allow"`. Proven by the opt-in
+  `tools`) plus `--allow-tool=blackwall(<tool>)`. Proven by the opt-in
   "CLI harness MCP server" cases in `cli-permissions.test.ts`.
 - **Backstop:** read-only steps under Trusted are snapshotted and restored by the engine
   (`worktreeGuard`), see AGENTS.md.
 - **Events:** `skills-loaded` comes from Claude's init `skills` (only with `Skill` in its tools) and
-  Copilot's ephemeral `session.skills_loaded` (only when `reportSkills`, i.e. above Locked);
-  OpenCode reports none. Fixtures: `<cli>/skills-locked.jsonl` and `<cli>/skills-trusted.jsonl`.
-- **Spike outcomes (Claude 2.1.301, Copilot 1.0.98, OpenCode 1.19.0, Windows):** all of the above
+  Copilot's ephemeral `session.skills_loaded` (only when `reportSkills`, i.e. above Locked).
+  Fixtures: `<cli>/skills-locked.jsonl` and `<cli>/skills-trusted.jsonl`.
+- **Spike outcomes (Claude 2.1.301, Copilot 1.0.98, Windows):** all of the above
   were confirmed live; `--add-dir` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD` do not load
   project skills or `CLAUDE.md` under `--restricted`; `--mcp-config` and `--settings` hooks work
   under it.
@@ -210,9 +203,8 @@ far, cumulative (not a delta). It is opt-in because the pipeline engine stores e
   adapters stay singletons, so the env travels with each run.
 - Layer order: base env (the adapter's `env` option, or `process.env`), then the repo env, then
   every blackwall-owned variable (Claude's `BLACKWALL_GUARD_ALLOW`, Copilot's
-  `COPILOT_GITHUB_TOKEN`/`COPILOT_GH_HOST`, OpenCode's config variables and mirrored
-  `XDG_CONFIG_HOME`), so a repo value can never weaken the restrictions. Merge and drop variables
-  only with `mergeEnv`/`omitEnv` in `adapters/env.ts`: Windows names are case-insensitive, and a
+  `COPILOT_GITHUB_TOKEN`/`COPILOT_GH_HOST`), so a repo value can never weaken the restrictions.
+  Merge variables only with `mergeEnv` in `adapters/env.ts`: Windows names are case-insensitive, and a
   plain spread can leave `PATH` beside `Path`. A new adapter variable must be applied after the
   repo layer.
 - The Settings → Repositories Test button runs `checkCli` (`adapters/check.ts`) through

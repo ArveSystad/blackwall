@@ -7,13 +7,6 @@
 //   copilot-echo      Copilot JSONL messages: stdin, the auth env vars (and $FAKE_CLI_VAR as
 //                     `var` when set), the --plugin-dir and
 //                     whether its worker agent file exists, then argv (the final text)
-//   opencode-echo     OpenCode JSON events, one step with text parts: stdin, argv, PWD and the
-//                     config env vars (each when set), $FAKE_CLI_VAR (when set), $XDG_CONFIG_HOME/git/config
-//                     (or null) and whether
-//                     $XDG_CONFIG_HOME/opencode exists (the final text); no closing line
-//   opencode-locked <marker>
-//                     fails like OpenCode on a locked database (exit 1) unless <marker> exists,
-//                     which it creates; then behaves like opencode-echo
 //   echo              reads stdin and returns it as the result text, with argv as structured output
 //   env [NAME]        reads stdin and returns $NAME (default BLACKWALL_GUARD_ALLOW, or "none"
 //                     when unset) as the result text; NAME must look like a variable name
@@ -24,16 +17,13 @@
 //   limit             writes a rate-limit error to stderr and exits with code 1 without a result
 // Any mode first writes $FAKE_CLI_STDERR to stderr when it is set.
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [mode, fixture] = process.argv.slice(2);
 const print = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 
 if (process.env.FAKE_CLI_STDERR) process.stderr.write(`${process.env.FAKE_CLI_STDERR}\n`);
-
-const locked = mode === "opencode-locked" && !existsSync(fixture);
-if (locked) writeFileSync(fixture, "");
 
 async function readStdin() {
   let text = "";
@@ -49,36 +39,6 @@ if (mode === "replay") {
 } else if (mode === "replay-resume") {
   const resumed = process.argv.includes("--resume") || process.argv.includes("--session");
   process.stdout.write(readFileSync(process.argv[resumed ? 4 : 3], "utf8"));
-} else if (locked) {
-  process.stderr.write("Error: Unexpected error\n\ndatabase is locked\n");
-  process.exitCode = 1;
-} else if (mode === "opencode-echo" || mode === "opencode-locked") {
-  const input = await readStdin();
-  const args = process.argv.slice(3);
-  const session = args.indexOf("--session");
-  const sessionID = session === -1 ? "ses_fake" : args[session + 1];
-  const home = process.env.XDG_CONFIG_HOME;
-  const gitConfig = home && existsSync(join(home, "git", "config"));
-  const text = (value) =>
-    print({ type: "text", sessionID, part: { type: "text", text: JSON.stringify(value) } });
-  print({ type: "step_start", sessionID, part: { type: "step-start" } });
-  print({ type: "text", sessionID, part: { type: "text", text: input } });
-  text(args);
-  text({
-    PWD: process.env.PWD,
-    OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT,
-    OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
-    OPENCODE_CONFIG: process.env.OPENCODE_CONFIG,
-    FAKE_CLI_VAR: process.env.FAKE_CLI_VAR,
-    XDG_CONFIG_HOME: home,
-    gitConfig: gitConfig ? readFileSync(join(home, "git", "config"), "utf8") : null,
-    opencodeDir: Boolean(home && existsSync(join(home, "opencode"))),
-  });
-  print({
-    type: "step_finish",
-    sessionID,
-    part: { type: "step-finish", reason: "stop", tokens: { input: 1, output: 1 }, cost: 0 },
-  });
 } else if (mode === "copilot-echo") {
   const input = await readStdin();
   const args = process.argv.slice(3);

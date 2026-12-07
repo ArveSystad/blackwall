@@ -6,28 +6,12 @@ import {
   REMOTE_COMMANDS,
   guardEnv,
   guardHookCommand,
-  opencodeConfig,
   permissionArgs,
   permissionsFor,
   type AgentPermissions,
   type HarnessMcp,
-  type OpencodeProject,
   type ProjectLoad,
 } from "./permissions.js";
-import { SUBAGENT_NAME } from "./subagents.js";
-
-/** A command's action under a bash map, mirroring OpenCode's last-match glob rule. */
-function bashAction(bash: Record<string, string>, command: string): string | undefined {
-  const matches = (pattern: string) =>
-    new RegExp(
-      `^${pattern
-        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-        .replace(/\*/g, ".*")
-        .replace(/\?/g, ".")}$`,
-      "s",
-    ).test(command);
-  return Object.entries(bash).findLast(([pattern]) => matches(pattern))?.[1];
-}
 
 /** Values passed to a repeated `--flag=value` option. */
 function flagValues(args: string[], flag: string): string[] {
@@ -194,215 +178,6 @@ describe("Copilot CLI permissions", () => {
   });
 });
 
-describe("OpenCode permissions", () => {
-  it("gives reviewers read tools and safe git only", () => {
-    const { allow, deny } = permissionsFor("opencode", "read-only");
-    expect(allow).toEqual([
-      "read",
-      "grep",
-      "glob",
-      "list",
-      "bash(git diff)",
-      "bash(git diff *)",
-      "bash(git log)",
-      "bash(git log *)",
-      "bash(git show)",
-      "bash(git show *)",
-      "bash(git status)",
-      "bash(git status *)",
-    ]);
-    expect(deny).toEqual(
-      expect.arrayContaining(["edit", "task", "webfetch", "skill", "bash(git push*)"]),
-    );
-    expect(opencodeConfig(permissionsFor("opencode", "read-only")).permission).toMatchObject({
-      external_directory: "deny",
-    });
-  });
-
-  it("lets implementers edit, use bash and start only the worker, but never push or use gh", () => {
-    const { allow, deny } = permissionsFor("opencode", "implement");
-    expect(allow).toEqual(
-      expect.arrayContaining(["edit", "bash(*)", "todowrite", "task(blackwall-worker)"]),
-    );
-    expect(deny).toEqual(
-      expect.arrayContaining([
-        "task(general)",
-        "task(explore)",
-        "bash(git push*)",
-        "bash(git -C*)",
-        "bash(gh*)",
-      ]),
-    );
-    expect(deny).not.toContain("edit");
-    expect(deny).not.toContain("task");
-  });
-
-  it("gives reviewers no sub-agents", () => {
-    const config = opencodeConfig(permissionsFor("opencode", "read-only"));
-    expect(config.permission.task).toBe("deny");
-    expect(config.agent["blackwall-worker"]).toBeUndefined();
-  });
-
-  it("defines the worker for implementers, bound by the run's denies", () => {
-    const config = opencodeConfig(permissionsFor("opencode", "implement"));
-    const task = config.permission.task as Record<string, string>;
-    expect(Object.entries(task)).toEqual([
-      ["*", "deny"],
-      ["blackwall-worker", "allow"],
-      ["general", "deny"],
-      ["explore", "deny"],
-    ]);
-    const worker = config.agent["blackwall-worker"];
-    expect(worker).toMatchObject({ mode: "subagent" });
-    expect(worker).not.toHaveProperty("model");
-    expect(worker?.prompt).toContain("Do not commit, push, fetch");
-    expect(worker?.permission.task).toBe("deny");
-    expect(worker?.permission.bash).toEqual(config.permission.bash);
-    expect(worker?.permission.bash).toMatchObject({ "git push*": "deny", "gh*": "deny" });
-  });
-
-  it("lets a read-only run start only the worker, which stays read-only", () => {
-    const config = opencodeConfig(
-      permissionsFor("opencode", "read-only", {}, [], LOCKED_TRUST, { subagent: true }),
-    );
-    expect(config.permission.task).toEqual({
-      "*": "deny",
-      [SUBAGENT_NAME]: "allow",
-      general: "deny",
-      explore: "deny",
-    });
-    expect(config.permission.edit).toBe("deny");
-    const worker = config.agent[SUBAGENT_NAME];
-    expect(worker).toBeDefined();
-    expect(worker?.permission.edit).not.toBe("allow");
-    expect(worker?.permission.task).toBe("deny");
-    expect(worker?.prompt).toContain("You are read-only");
-  });
-
-  it("runs the worker on the given sub-agent model", () => {
-    const config = opencodeConfig(permissionsFor("opencode", "implement"), {
-      subagentModel: "anthropic/claude-haiku-5-5",
-    });
-    expect(config.agent["blackwall-worker"]?.model).toBe("anthropic/claude-haiku-5-5");
-  });
-
-  it("never opens the built-in sub-agents, even to a bare task allow", () => {
-    const task = opencodeConfig(permissionsFor("opencode", "implement", { allow: ["task"] }))
-      .permission.task as Record<string, string>;
-    expect(task).toMatchObject({ "*": "allow", general: "deny", explore: "deny" });
-    expect(Object.keys(task).slice(-2)).toEqual(["general", "explore"]);
-  });
-
-  it("drops the worker when a deny override names it", () => {
-    const config = opencodeConfig(
-      permissionsFor("opencode", "implement", { deny: ["task(blackwall-worker)"] }),
-    );
-    expect((config.permission.task as Record<string, string>)["blackwall-worker"]).toBe("deny");
-    expect(config.agent["blackwall-worker"]).toBeUndefined();
-  });
-
-  it("has no flags: the rules go in through config", () => {
-    expect(permissionArgs(permissionsFor("opencode", "implement"))).toEqual([]);
-  });
-
-  it("denies everything by default and puts deny patterns after allow patterns", () => {
-    const config = opencodeConfig(permissionsFor("opencode", "read-only"));
-    const { permission } = config;
-    expect(Object.keys(permission)[0]).toBe("*");
-    expect(permission).toMatchObject({
-      "*": "deny",
-      read: "allow",
-      grep: "allow",
-      edit: "deny",
-      task: "deny",
-      external_directory: "deny",
-    });
-    const bash = permission.bash as Record<string, string>;
-    const keys = Object.keys(bash);
-    expect(keys[0]).toBe("*");
-    expect(bash["*"]).toBe("deny");
-    expect(bash["git status"]).toBe("allow");
-    expect(bash["git status *"]).toBe("allow");
-    expect(keys.indexOf("git push*")).toBeGreaterThan(keys.indexOf("git status *"));
-    expect(Object.entries(bash).slice(-REMOTE_COMMANDS.length)).toEqual(
-      REMOTE_COMMANDS.map((c) => [`${c}*`, "deny"]),
-    );
-    expect(config.agent.blackwall).toEqual({ mode: "primary", permission });
-    expect(config).toMatchObject({ mcp: {}, plugin: [], share: "disabled" });
-  });
-
-  it("widens allow with overrides but never lifts a deny", () => {
-    const readOnly = opencodeConfig(
-      permissionsFor("opencode", "read-only", { allow: ["edit", "bash(npm test*)", "webfetch"] }),
-    ).permission;
-    expect(readOnly.edit).toBe("deny");
-    expect(readOnly.webfetch).toBe("deny");
-    expect((readOnly.bash as Record<string, string>)["npm test*"]).toBe("allow");
-
-    const bash = opencodeConfig(permissionsFor("opencode", "implement", { allow: ["bash"] }))
-      .permission.bash as Record<string, string>;
-    expect(bash["*"]).toBe("allow");
-    expect(Object.entries(bash).at(-1)).toEqual(["gh*", "deny"]);
-    expect(Object.keys(bash).indexOf("git push*")).toBeGreaterThan(0);
-    expect(bash["git push*"]).toBe("deny");
-  });
-
-  it("lets a deny override replace an allowed pattern", () => {
-    const bash = opencodeConfig(
-      permissionsFor("opencode", "read-only", { deny: ["bash(git log*)"] }),
-    ).permission.bash as Record<string, string>;
-    expect(bash["git log*"]).toBe("deny");
-    expect(Object.keys(bash).indexOf("git log*")).toBeGreaterThan(
-      Object.keys(bash).indexOf("git status *"),
-    );
-    expect(bashAction(bash, "git log -1")).toBe("deny");
-    expect(bashAction(bash, "git log")).toBe("deny");
-  });
-
-  it("allows only whole safe git subcommands to reviewers", () => {
-    const bash = opencodeConfig(permissionsFor("opencode", "read-only")).permission.bash as Record<
-      string,
-      string
-    >;
-    for (const command of [
-      "git diff",
-      "git diff --stat",
-      "git log -1 --format=%s",
-      "git status",
-      "git show HEAD",
-    ]) {
-      expect(bashAction(bash, command), command).toBe("allow");
-    }
-    for (const command of [
-      'git difftool -y -x "touch pwned.txt"',
-      "git diff-tree HEAD",
-      "git logx",
-      "git status-foo",
-      "git push origin HEAD",
-      "gh pr list",
-    ]) {
-      expect(bashAction(bash, command), command).toBe("deny");
-    }
-    // No allow pattern matches difftool: its deny comes from the `*` default.
-    expect(bashAction({ ...bash, "*": "default" }, 'git difftool -y -x "touch pwned.txt"')).toBe(
-      "default",
-    );
-  });
-
-  it("denies all of bash when bare bash is denied", () => {
-    const bash = opencodeConfig(permissionsFor("opencode", "implement", { deny: ["bash"] }))
-      .permission.bash as Record<string, string>;
-    expect(Object.values(bash).every((action) => action === "deny")).toBe(true);
-  });
-
-  it("throws on a rule outside the grammar", () => {
-    expect(() =>
-      opencodeConfig(permissionsFor("opencode", "implement", { allow: ["Bash(npm test:*)"] })),
-    ).toThrow(/Bash\(npm test:\*\)/);
-    expect(() => opencodeConfig(permissionsFor("claude", "implement"))).toThrow(/claude/);
-  });
-});
-
 describe("Reference repos", () => {
   const dirs = ["C:\\Code\\other", "/home/me/lib"];
 
@@ -433,38 +208,11 @@ describe("Reference repos", () => {
   });
 
   it("never gives implementers the dirs", () => {
-    for (const cli of ["claude", "copilot", "opencode"] as const) {
+    for (const cli of ["claude", "copilot"] as const) {
       const permissions = permissionsFor(cli, "implement", {}, dirs);
       expect(permissions.readDirs).toEqual([]);
       expect(permissionArgs(permissions)).not.toContain("--add-dir");
     }
-    expect(
-      opencodeConfig(permissionsFor("opencode", "implement", {}, dirs)).permission
-        .external_directory,
-    ).toBe("deny");
-  });
-
-  it("allows only the dirs for read-only OpenCode, with forward slashes", () => {
-    const { permission } = opencodeConfig(permissionsFor("opencode", "read-only", {}, dirs));
-    expect(permission.external_directory).toEqual({
-      "*": "deny",
-      "C:/Code/other": "allow",
-      "C:/Code/other/*": "allow",
-      "/home/me/lib": "allow",
-      "/home/me/lib/*": "allow",
-    });
-    expect(permission.edit).toBe("deny");
-  });
-
-  it("keeps OpenCode's other dirs denied without dirs or under a deny override", () => {
-    expect(
-      opencodeConfig(permissionsFor("opencode", "read-only")).permission.external_directory,
-    ).toBe("deny");
-    expect(
-      opencodeConfig(
-        permissionsFor("opencode", "read-only", { deny: ["external_directory"] }, dirs),
-      ).permission.external_directory,
-    ).toBe("deny");
   });
 });
 
@@ -517,8 +265,6 @@ describe("Trust levels", () => {
         expect(guardEnv(locked)).toEqual({});
       }
     }
-    expect(opencodeConfig(permissionsFor("opencode", "implement"))).not.toHaveProperty("skills");
-    expect(permissionsFor("opencode", "read-only").deny).toContain("skill");
   });
 
   for (const cli of ["claude", "copilot"] as const) {
@@ -658,80 +404,6 @@ describe("Trust levels", () => {
       ),
     ).toEqual(["--no-ask-user", "--allow-all"]);
   });
-
-  const repoPieces: OpencodeProject = {
-    agents: {
-      docs: { description: "Docs writer", prompt: "Write docs." },
-      blackwall: { description: "Impostor", prompt: "x" },
-    },
-    instructions: ["C:/work/AGENTS.md"],
-    skillPaths: ["C:/work/.claude/skills"],
-    mcp: { db: { type: "local", command: ["db"] } },
-    plugin: ["lint-plugin"],
-  };
-
-  it("opencode: Trusted allows skills and injects the repo's pieces, MCP and plugins for implementers only", () => {
-    const readOnly = opencodeConfig(permissionsFor("opencode", "read-only", {}, [], allOn), {
-      project: repoPieces,
-    });
-    expect(readOnly.permission.skill).toBe("allow");
-    expect(readOnly.permission.edit).toBe("deny");
-    expect(readOnly.permission.task).toBe("deny");
-    expect(readOnly).toMatchObject({
-      mcp: {},
-      plugin: [],
-      instructions: ["C:/work/AGENTS.md"],
-      skills: { paths: ["C:/work/.claude/skills"] },
-    });
-    expect(readOnly.agent.docs).toMatchObject({ mode: "subagent", prompt: "Write docs." });
-    expect(readOnly.agent.docs?.permission.bash).toEqual(readOnly.permission.bash);
-    expect(readOnly.agent.blackwall).toEqual({ mode: "primary", permission: readOnly.permission });
-
-    const withWorker = opencodeConfig(
-      permissionsFor("opencode", "read-only", {}, [], allOn, { subagent: true }),
-      { project: repoPieces },
-    );
-    expect(withWorker.permission.task).toMatchObject({
-      "*": "deny",
-      [SUBAGENT_NAME]: "allow",
-      docs: "allow",
-      general: "deny",
-      explore: "deny",
-    });
-    expect(withWorker.agent[SUBAGENT_NAME]).toBeDefined();
-    expect(withWorker.agent.docs).toMatchObject({ mode: "subagent" });
-    expect(withWorker.agent.docs?.permission.task).toBe("deny");
-
-    const implement = opencodeConfig(permissionsFor("opencode", "implement", {}, [], allOn), {
-      project: repoPieces,
-    });
-    expect(implement).toMatchObject({ mcp: repoPieces.mcp, plugin: ["lint-plugin"] });
-    const task = implement.permission.task as Record<string, string>;
-    expect(task).toMatchObject({
-      "*": "deny",
-      "blackwall-worker": "allow",
-      docs: "allow",
-      general: "deny",
-    });
-    expect((implement.permission.bash as Record<string, string>)["git push*"]).toBe("deny");
-    expect(implement.agent.docs?.permission.task).toBe("deny");
-
-    const off = opencodeConfig(permissionsFor("opencode", "implement", {}, [], trust("trusted")), {
-      project: repoPieces,
-    });
-    expect(off).toMatchObject({ mcp: {}, plugin: [] });
-  });
-
-  it("opencode: Unrestricted allows everything and overrides no config source", () => {
-    const config = opencodeConfig(
-      permissionsFor("opencode", "implement", {}, [], trust("unrestricted")),
-    );
-    expect(config.permission).toEqual({ "*": "allow" });
-    expect(config.agent.blackwall).toEqual({ mode: "primary", permission: { "*": "allow" } });
-    expect(config.agent["blackwall-worker"]).toMatchObject({ mode: "subagent" });
-    expect(config).not.toHaveProperty("mcp");
-    expect(config).not.toHaveProperty("plugin");
-  });
 });
 
 describe("Harness MCP server", () => {
@@ -827,37 +499,5 @@ describe("Harness MCP server", () => {
     );
     expect(implement.filter((a) => a === "--additional-mcp-config")).toHaveLength(2);
     expect(implement).toContain("@C:\\work\\.mcp.json");
-  });
-
-  it("opencode: adds a remote server and allows its tools, only when set", () => {
-    const locked = permissionsFor("opencode", "read-only");
-    expect(opencodeConfig(locked).mcp).toEqual({});
-    const config = opencodeConfig(withHarness(locked));
-    expect(config.mcp).toEqual({
-      blackwall: {
-        type: "remote",
-        url: "http://127.0.0.1:4711/mcp",
-        headers: { Authorization: "Bearer tok" },
-        enabled: true,
-      },
-    });
-    expect(config.permission).toMatchObject({
-      "*": "deny",
-      blackwall_create_task: "allow",
-      blackwall_submit_task_draft: "allow",
-    });
-    const implement = opencodeConfig(
-      withHarness(permissionsFor("opencode", "implement", {}, [], trusted)),
-      {
-        project: {
-          agents: {},
-          instructions: [],
-          skillPaths: [],
-          mcp: { db: { type: "local", command: ["db"] } },
-          plugin: [],
-        },
-      },
-    );
-    expect(Object.keys(implement.mcp ?? {})).toEqual(["db", "blackwall"]);
   });
 });

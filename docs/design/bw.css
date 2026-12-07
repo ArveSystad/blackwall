@@ -70,7 +70,6 @@
   --code-bg: #0c0b1c;
   --claude: #f0956b;
   --copilot: #8fb3ff;
-  --opencode: #c3a6ff;
   color-scheme: dark;
 }
 
@@ -119,7 +118,6 @@
   --code-bg: #f6f7f9;
   --claude: #b4522b;
   --copilot: #2f5fc4;
-  --opencode: #6b46c1;
   color-scheme: light;
 }
 
@@ -489,11 +487,6 @@
   color: var(--copilot);
   background: color-mix(in oklab, var(--copilot) 18%, transparent);
   border: 1px solid color-mix(in oklab, var(--copilot) 40%, transparent);
-}
-.bw .agent-oc {
-  color: var(--opencode);
-  background: color-mix(in oklab, var(--opencode) 18%, transparent);
-  border: 1px solid color-mix(in oklab, var(--opencode) 40%, transparent);
 }
 .bw .agent-lg {
   width: 20px;

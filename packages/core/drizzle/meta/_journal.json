@@ -267,6 +267,13 @@
       "when": 1796129836691,
       "tag": "0037_exploration_issue",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796676521399,
+      "tag": "0038_remove_opencode",
+      "breakpoints": true
     }
   ]
 }

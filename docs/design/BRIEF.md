@@ -10,13 +10,12 @@ mockups in this folder are older and differ in places (see [README.md](README.md
 
 blackwall is a local, single-user control room for coding agents. It runs on `127.0.0.1` in the
 browser, or in its own desktop shell (Electron, with a title bar that follows the theme). It
-drives three agent CLIs as headless subprocesses against the user's own git repos:
+drives two agent CLIs as headless subprocesses against the user's own git repos:
 
 | CLI | Tile | Accent token (dark / light) |
 |---|---|---|
 | Claude Code | `CC` | `--claude` `#f0956b` / `#b4522b` |
 | GitHub Copilot CLI | `CP` | `--copilot` `#8fb3ff` / `#2f5fc4` |
-| OpenCode | `OC` | `--opencode` `#c3a6ff` / `#6b46c1` |
 
 Agents plan, grill, implement and review each other's work. The human approves the plan, answers
 questions, triages findings and confirms every outbound action. The first-run headline says it:
@@ -196,7 +195,7 @@ Geist Mono is for code, paths, branches, hashes, issue/PR keys and keyboard hint
   status colour, future ones are `--border-strong`.
 - **StageStepper**: numbered nodes with "✓" when done, joined by connectors. The current node shows
   "fix round N/MAX" beside it.
-- **AgentTile**: a 16px chamfered tile in mono 9px: CC, CP, OC. A small glowing `*` at its top-right marks a CLI the repo sets custom env vars for; the tooltip lists the variable names.
+- **AgentTile**: a 16px chamfered tile in mono 9px: CC, CP. A small glowing `*` at its top-right marks a CLI the repo sets custom env vars for; the tooltip lists the variable names.
 - **Icons**: 33 inline line-SVGs in `components/icons.tsx` (WallIcon for the brand; Jira, PR,
   issue and text icons for origins; Lock, Warn, Failed, Paused, Spinner for state; and so on).
 
@@ -702,7 +701,7 @@ A suggested 60–90 second explainer, in nine scenes. Every line of copy is real
 2. **Give an order.**
    - Shot: press `N`; the "New task" modal flickers open.
    - On screen: Origin "Jira issue", "ABC-123", Repository, the Agents chips, then "Create task".
-     The new inbox card shows its agent tiles (CC / CP / OC).
+     The new inbox card shows its agent tiles (CC / CP).
    - Motion: the 360ms window flicker. When the modal closes, a cyan dot appears on the floor and the
      headline decrypts "1 TASK RUNNING".
 3. **The agents have questions.**

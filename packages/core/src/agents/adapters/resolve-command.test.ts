@@ -65,11 +65,11 @@ afterEach(() => {
 
 describe("parseCmdShimTarget", () => {
   it("reads the target of npm and pnpm shims", () => {
-    expect(parseCmdShimTarget(npmShim("node_modules\\opencode-ai\\bin\\opencode"))).toBe(
-      "node_modules\\opencode-ai\\bin\\opencode",
+    expect(parseCmdShimTarget(npmShim("node_modules\\@github\\copilot\\index.js"))).toBe(
+      "node_modules\\@github\\copilot\\index.js",
     );
     expect(parseCmdShimTarget(pnpmShim("..\\pnpm\\bin\\pnpm.cjs"))).toBe("..\\pnpm\\bin\\pnpm.cjs");
-    expect(parseCmdShimTarget("@echo off\r\nopencode.exe %*\r\n")).toBeUndefined();
+    expect(parseCmdShimTarget("@echo off\r\ncopilot.exe %*\r\n")).toBeUndefined();
   });
 });
 

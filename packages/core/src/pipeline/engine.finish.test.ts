@@ -970,7 +970,7 @@ describe("usage", () => {
     ]);
   });
 
-  it("does not double a cost the usage events already carried (OpenCode)", async () => {
+  it("does not double a cost the usage events already carried", async () => {
     const seeded = seedTask();
     const h = harness((stage) =>
       stage === "inform"

@@ -357,13 +357,13 @@ describe("merging the CLI twins of an earlier install", () => {
     expect(service.list()).toEqual([orphan]);
   });
 
-  it("leaves an agent named after OpenCode alone: twins only existed for Claude and Copilot", () => {
+  it("leaves an agent named after another CLI alone: twins only existed for Claude and Copilot", () => {
     agent({ name: "S" });
-    agent({ name: "S (OpenCode)", prompt: "Mine." });
+    agent({ name: "S (Gemini)", prompt: "Mine." });
     service.seed();
     expect(service.list().map((a) => [a.name, a.prompt])).toEqual([
       ["S", ""],
-      ["S (OpenCode)", "Mine."],
+      ["S (Gemini)", "Mine."],
     ]);
   });
 
@@ -417,23 +417,12 @@ describe("agent CRUD", () => {
     expect(() => service.update(agent.id, { efforts: { claude: "turbo" } })).toThrow(
       /Allowed: low, medium/,
     );
-    expect(() => service.update(agent.id, { efforts: { opencode: "low" } })).toThrow(
+    expect(() => service.update(agent.id, { efforts: { copilot: "turbo" } })).toThrow(
       InvalidAgentError,
     );
     expect(() =>
       service.update(agent.id, { models: { copilot: "auto" }, efforts: { copilot: "low" } }),
     ).toThrow(InvalidAgentError);
-  });
-
-  it("rejects OpenCode rules outside OpenCode's grammar, saying what it expects", () => {
-    const agent = service.create({ name: "A" });
-    const save = (rule: string) =>
-      service.update(agent.id, { permissionOverrides: { opencode: { allow: [rule] } } });
-    expect(() => save("Bash(npm test:*)")).toThrow(InvalidAgentError);
-    expect(() => save("Bash(npm test:*)")).toThrow(/bash\(npm test\*\)/);
-    expect(save("bash(npm test*)").permissionOverrides.opencode?.allow).toEqual([
-      "bash(npm test*)",
-    ]);
   });
 });
 
@@ -521,7 +510,7 @@ describe("invocation", () => {
     expect(permissions.deny).toContain("Bash(git push:*)");
   });
 
-  it("tells every step on Claude Code, Copilot and OpenCode about the sub-agent", () => {
+  it("tells every step on Claude Code and Copilot about the sub-agent", () => {
     const implementer = byName("Implementer").id;
     expect(service.invocation(implementer, "implement", "claude").systemPrompt).toContain(
       "## Sub-agents",
@@ -529,14 +518,13 @@ describe("invocation", () => {
     expect(service.invocation(implementer, "implement", "copilot").systemPrompt).toContain(
       "## Sub-agents",
     );
-    expect(service.invocation(implementer, "implement", "opencode").systemPrompt).toContain(
+    expect(service.invocation(implementer, "implement", "copilot").systemPrompt).toContain(
       "through the task tool",
     );
     const reviewer = byName("Code-quality reviewer").id;
-    const review = service.invocation(reviewer, "code-review", "opencode");
+    const review = service.invocation(reviewer, "code-review", "copilot");
     expect(review.systemPrompt).toContain("Delegate fact-finding only");
     expect(review.permissions).toMatchObject({ profile: "read-only", subagent: true });
-    expect(review.permissions.allow).toContain("task(blackwall-worker)");
   });
 
   it("uses the agent's model and permission overrides for the CLI it runs on", () => {

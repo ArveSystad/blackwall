@@ -91,7 +91,7 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("Findings output contract");
   });
 
-  it("guides implementers on Claude Code, Copilot and OpenCode to the sub-agent", () => {
+  it("guides implementers on Claude Code and Copilot to the sub-agent", () => {
     const implementer = { agent, stage: "implement", profile: "implement", tags: [] } as const;
     const onClaude = buildSystemPrompt({ ...implementer, cli: "claude" });
     expect(onClaude).toContain("## Sub-agents");
@@ -101,18 +101,13 @@ describe("buildSystemPrompt", () => {
     expect(onCopilot).toContain("## Sub-agents");
     expect(onCopilot).toContain("`blackwall-worker`, is available through the task tool");
     expect(onCopilot).toContain("never in the background");
-    const onOpencode = buildSystemPrompt({ ...implementer, cli: "opencode" });
-    expect(onOpencode).toContain("## Sub-agents");
-    expect(onOpencode).toContain("`blackwall-worker`, is available through the task tool");
-    expect(onOpencode).toContain("an edit across named files");
-    expect(onOpencode).not.toContain("Delegate fact-finding only");
   });
 
-  it("guides read-only stages on Claude Code, Copilot and OpenCode to fact-finding only", () => {
+  it("guides read-only stages on Claude Code and Copilot to fact-finding only", () => {
     for (const [stage, cli, tool] of [
       ["inform", "claude", "Agent"],
       ["plan-review", "copilot", "task"],
-      ["code-review", "opencode", "task"],
+      ["code-review", "copilot", "task"],
     ] as const) {
       const prompt = buildSystemPrompt({ agent, stage, profile: "read-only", cli, tags: [] });
       expect(prompt).toContain("## Sub-agents");
@@ -231,7 +226,7 @@ describe("chat prompts", () => {
       ],
     });
     expect(prompt).toContain(
-      "### Repositories\n\n- `r1` blackwall (this repo) · host github.com · default cli claude · env claude: BAR, FOO; copilot: (none); opencode: (none)\n- `r2` local · host none · default cli copilot · env claude: (none); copilot: (none); opencode: (none)",
+      "### Repositories\n\n- `r1` blackwall (this repo) · host github.com · default cli claude · env claude: BAR, FOO; copilot: (none)\n- `r2` local · host none · default cli copilot · env claude: (none); copilot: (none)",
     );
     expect(prompt.indexOf("### Backlog")).toBeLessThan(prompt.indexOf("### Repositories"));
   });

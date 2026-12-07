@@ -318,13 +318,13 @@ describe("createMemoryBackfill", () => {
     await run();
     expect(claude.calls).toHaveLength(1);
 
-    r.repos.update(repoId, { defaultCli: "opencode" });
-    const task = doneTask("Opencode", { cli: "opencode" });
+    r.repos.update(repoId, { defaultCli: "copilot" });
+    const task = doneTask("Copilot default", { cli: "copilot" });
     const second = setup();
     expect(await second.run()).toMatchObject({ done: 1, failed: 1, pending: 1 });
     expect(second.claude.calls).toHaveLength(0);
     expect(processed()).not.toContain(task.id);
-    expect(second.log).toHaveBeenCalledWith("No adapter for the opencode CLI");
+    expect(second.log).toHaveBeenCalledWith("No adapter for the copilot CLI");
   });
 
   it("leaves a failed run unmarked and moves on", async () => {

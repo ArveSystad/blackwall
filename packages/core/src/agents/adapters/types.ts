@@ -27,8 +27,8 @@ export type AgentEvent =
   | { type: "session"; sessionId: string; model?: string }
   /**
    * Assistant text. `parentId` on this and the tool-call events: the id of the
-   * sub-agent tool call they ran under, when a sub-agent produced them. Claude,
-   * Copilot and OpenCode all report sub-agents.
+   * sub-agent tool call they ran under, when a sub-agent produced them. Claude
+   * and Copilot both report sub-agents.
    */
   | { type: "message"; text: string; parentId?: string }
   /**
@@ -56,7 +56,7 @@ export type AgentEvent =
   /**
    * The skills the agent can use, as the CLI reported them at start (Claude's
    * `init` line, Copilot's `session.skills_loaded`); only when its skill tool
-   * is in reach, so never under Locked. OpenCode reports none.
+   * is in reach, so never under Locked.
    */
   | { type: "skills-loaded"; skills: string[] }
   /** The CLI reported a failure; the run ends without a result. */
@@ -68,8 +68,8 @@ export interface AgentRunOptions {
   cwd: string;
   prompt: string;
   /**
-   * Role prompt: appended to Claude's system prompt; Copilot and OpenCode have
-   * no such flag, so it is prepended to the prompt body there.
+   * Role prompt: appended to Claude's system prompt; Copilot has no such
+   * flag, so it is prepended to the prompt body there.
    */
   systemPrompt?: string;
   model?: string;
@@ -88,17 +88,17 @@ export interface AgentRunOptions {
   permissions: AgentPermissions;
   /**
    * JSON Schema the final answer must match; its parsed value lands in
-   * `structured`. Claude enforces it natively; Copilot and OpenCode via a
-   * prompt contract.
+   * `structured`. Claude enforces it natively; Copilot via a prompt
+   * contract.
    */
   jsonSchema?: Record<string, unknown>;
-  /** Turn limit. Claude only: Copilot and OpenCode have no such flag. */
+  /** Turn limit. Claude only: Copilot has no such flag. */
   maxTurns?: number;
   /**
    * Emit `partial` events while the answer is written. Opt-in: the engine
    * stores every event, so only the chat sets it. Claude streams its
    * structured-output JSON (`--include-partial-messages`), Copilot its message
-   * deltas; OpenCode prints text only once complete and never emits `partial`.
+   * deltas.
    */
   streamPartial?: boolean;
   /**

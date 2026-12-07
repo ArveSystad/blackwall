@@ -40,7 +40,6 @@ import {
   agentPermissionOverridesSchema,
   agentInputSchema,
   agentUpdateSchema,
-  AGENT_EFFORT_LEVELS,
   effortFlagApplies,
   connectionInputSchema,
   connectionViewSchema,
@@ -200,7 +199,6 @@ describe("cliEnvFor", () => {
     const repo = { cliEnv: { claude: { CLAUDE_CONFIG_DIR: "/b" }, copilot: {} } };
     expect(cliEnvFor(repo, "claude")).toEqual({ CLAUDE_CONFIG_DIR: "/b" });
     expect(cliEnvFor(repo, "copilot")).toBeUndefined();
-    expect(cliEnvFor(repo, "opencode")).toBeUndefined();
   });
 });
 
@@ -1442,9 +1440,6 @@ describe("agents", () => {
       agentUpdateSchema.safeParse({ permissionOverrides: { claude: { allow: [" "] } } }).success,
     ).toBe(false);
     expect(agentUpdateSchema.safeParse({ models: { codex: "o3" } }).success).toBe(false);
-    expect(
-      agentUpdateSchema.parse({ models: { opencode: "anthropic/claude-sonnet-5-5" } }),
-    ).toEqual({ models: { opencode: "anthropic/claude-sonnet-5-5" } });
   });
 
   it("accepts each CLI's own effort levels and rejects others", () => {
@@ -1457,9 +1452,6 @@ describe("agents", () => {
     const turbo = agentUpdateSchema.safeParse({ efforts: { claude: "turbo" } });
     expect(turbo.success).toBe(false);
     expect(turbo.error?.issues[0]?.message).toMatch(/Allowed: low, medium, high, xhigh, max/);
-    // OpenCode has no effort setting, so no level is valid for it.
-    expect(AGENT_EFFORT_LEVELS.opencode).toEqual([]);
-    expect(agentUpdateSchema.safeParse({ efforts: { opencode: "low" } }).success).toBe(false);
     expect(agentInputSchema.parse({ name: "A" }).efforts).toEqual({});
   });
 
@@ -1472,25 +1464,6 @@ describe("agents", () => {
     expect(agentUpdateSchema.safeParse(pair).success).toBe(false);
     expect(agentInputSchema.safeParse({ name: "A", ...pair }).success).toBe(false);
     expect(agentUpdateSchema.safeParse({ ...pair, efforts: {} }).success).toBe(true);
-  });
-
-  it("checks OpenCode permission rules against OpenCode's grammar", () => {
-    const opencode = (rules: string[]) =>
-      agentPermissionOverridesSchema.safeParse({ opencode: { allow: rules, deny: rules } });
-    expect(
-      opencode(["bash(npm test*)", "bash", "webfetch", "read", "task(blackwall-worker)"]).success,
-    ).toBe(true);
-    for (const rule of ["Bash(npm test:*)", "shell(npm test)", "foo", "bash()", "Task(x)"]) {
-      const result = opencode([rule]);
-      expect(result.success).toBe(false);
-      expect(result.error?.issues[0]?.message).toMatch(
-        /bash\(<glob>\) or task\(<agent>\), e\.g\. bash\(npm test\*\)/,
-      );
-      expect(result.error?.issues.map((issue) => issue.path)).toEqual([
-        ["opencode", "allow", 0],
-        ["opencode", "deny", 0],
-      ]);
-    }
   });
 
   it("leaves Claude and Copilot rules free-form", () => {

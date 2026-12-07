@@ -12,7 +12,6 @@ import {
   createConnectionTokens,
   createCopilotAdapter,
   createDataService,
-  createOpencodeAdapter,
   createDefaultStages,
   createDeliverer,
   createExplorationService,
@@ -240,7 +239,6 @@ export async function startBlackwall(config: BlackwallConfig): Promise<RunningBl
     const adapters = {
       claude: createClaudeAdapter(),
       copilot: createCopilotAdapter(),
-      opencode: createOpencodeAdapter(),
     };
     // Learns notes from a repo's past tasks, on the user's request.
     const memoryBackfill = createMemoryBackfill({

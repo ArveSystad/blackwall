@@ -40,7 +40,7 @@ describe("reconcile", () => {
     });
   });
 
-  it("keeps the events' cost when they carried one (OpenCode)", () => {
+  it("keeps the events' cost when they carried one", () => {
     const streamed = addUsage(addUsage(emptyStepUsage(), call(3, 0.01)), call(4, 0.02));
     const result = { ...call(7), inputTokens: 2, cacheReadTokens: 20, cacheWriteTokens: 10 };
     expect(reconcile(streamed, { ...result, costUsd: 0.03 }, true)).toEqual(streamed);

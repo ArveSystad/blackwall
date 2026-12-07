@@ -1110,8 +1110,8 @@ export function RepoEditor({
                     <span className="font-normal text-faint">implement steps only</span>
                   </span>
                   <span className="text-meta text-muted-foreground">
-                    Starts the servers in the repo's .mcp.json (OpenCode: its mcp config). They run
-                    as you, outside the sandbox.
+                    Starts the servers in the repo's .mcp.json. They run as you, outside the
+                    sandbox.
                   </span>
                 </span>
               </label>
@@ -1128,8 +1128,8 @@ export function RepoEditor({
                     <span className="font-normal text-faint">implement steps only</span>
                   </span>
                   <span className="text-meta text-muted-foreground">
-                    Runs the hooks in the repo's .claude/settings.json (OpenCode: its plugins). They
-                    run any command they name.
+                    Runs the hooks in the repo's .claude/settings.json. They run any command they
+                    name.
                   </span>
                 </span>
               </label>

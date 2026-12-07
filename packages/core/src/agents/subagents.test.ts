@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  claudeSubagents,
-  copilotSubagentFile,
-  opencodeSubagent,
-  SUBAGENT_NAME,
-} from "./subagents.js";
+import { claudeSubagents, copilotSubagentFile, SUBAGENT_NAME } from "./subagents.js";
 
 describe("Claude Code worker", () => {
   it("gives read-only workers read tools and no edit tools", () => {
@@ -44,23 +39,5 @@ describe("Copilot CLI worker", () => {
     expect(toolsLine(file)).toContain('"edit"');
     expect(file).toContain("Do not commit, push");
     expect(file).not.toContain("You are read-only");
-  });
-});
-
-describe("OpenCode worker", () => {
-  const readOnlyPermission = { "*": "deny", edit: "deny" } as const;
-
-  it("defines a read-only worker that cannot start sub-agents", () => {
-    const worker = opencodeSubagent("read-only", { ...readOnlyPermission });
-    expect(worker).toMatchObject({ mode: "subagent" });
-    expect(worker.description).toContain("read-only helper");
-    expect(worker.permission).toMatchObject({ "*": "deny", edit: "deny", task: "deny" });
-    expect(worker.prompt).toContain("You are read-only");
-    expect(worker).not.toHaveProperty("model");
-  });
-
-  it("runs on the given model when one is set", () => {
-    const worker = opencodeSubagent("read-only", { ...readOnlyPermission }, "anthropic/x");
-    expect(worker.model).toBe("anthropic/x");
   });
 });

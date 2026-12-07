@@ -17,10 +17,6 @@ export const CLI_CHECK_COMMANDS: Record<AgentCli, { label: string; args: string[
     { label: "Account", args: ["auth", "status"] },
   ],
   copilot: [{ label: "Version", args: ["--version"] }],
-  opencode: [
-    { label: "Version", args: ["--version"] },
-    { label: "Account", args: ["auth", "list"] },
-  ],
 };
 
 /** The test prompt, small enough to cost next to nothing. */

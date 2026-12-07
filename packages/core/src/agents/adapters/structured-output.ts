@@ -18,7 +18,7 @@ export function structuredOutputContract(schema: JsonSchema): string {
 
 /**
  * Prompt body for CLIs with neither a system-prompt nor a JSON-schema flag
- * (Copilot, OpenCode): the role prompt goes first and the structured-output
+ * (Copilot): the role prompt goes first and the structured-output
  * contract last.
  */
 export function inlinePrompt({

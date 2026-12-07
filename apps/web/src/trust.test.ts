@@ -114,10 +114,9 @@ describe("trust help", () => {
   });
 
   it("describes which sub-agents each CLI allows", () => {
-    // Copilot pipeline agents keep `task`, built-ins included; Claude and OpenCode deny the built-ins.
+    // Copilot pipeline agents keep `task`, built-ins included; Claude denies the built-ins.
     expect(PIPELINE_SUBAGENTS.copilot).toMatch(/built-in sub-agents, which follow/);
     expect(PIPELINE_SUBAGENTS.claude).toMatch(/built-in sub-agents are denied/);
-    expect(PIPELINE_SUBAGENTS.opencode).toMatch(/built-in sub-agents are denied/);
     // Under Trusted, planners and reviewers get the worker and the repo's sub-agents on every
     // CLI; only Claude's chat reaches the repo's sub-agents.
     for (const cli of AGENT_CLIS) {
@@ -125,12 +124,14 @@ describe("trust help", () => {
     }
     expect(READONLY_TRUSTED_SUBAGENTS.claude).not.toMatch(/chat: none/);
     expect(READONLY_TRUSTED_SUBAGENTS.copilot).toMatch(/chat: none/);
-    expect(READONLY_TRUSTED_SUBAGENTS.opencode).toMatch(/chat: none/);
   });
 
   it("groups CLIs with the same text", () => {
-    expect(perCli({ claude: "a", copilot: "b", opencode: "b" })).toBe(
-      `${CLI_NAMES.claude}: a; ${CLI_NAMES.copilot}, ${CLI_NAMES.opencode}: b`,
+    expect(perCli({ claude: "a", copilot: "a" })).toBe(
+      `${CLI_NAMES.claude}, ${CLI_NAMES.copilot}: a`,
+    );
+    expect(perCli({ claude: "a", copilot: "b" })).toBe(
+      `${CLI_NAMES.claude}: a; ${CLI_NAMES.copilot}: b`,
     );
     const { cells } = row("Sub-agents");
     expect(cells.locked).toMatchObject({

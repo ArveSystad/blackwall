@@ -12,6 +12,7 @@ import { join } from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
+import { chatActionSchema } from "@blackwall/shared";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   DB_FILENAME,
@@ -388,7 +389,7 @@ describe("openDatabase", () => {
         values ('t1', 'Fix login', '{"kind":"free-text"}', 'r1', 0, 0);
       insert into runs (id, task_id, number, created_at) values ('u1', 't1', 1, 0);
       insert into steps (id, run_id, stage, created_at)
-        values ('claude', 'u1', 'implement', 0), ('opencode', 'u1', 'implement', 0),
+        values ('claude', 'u1', 'implement', 0), ('summed', 'u1', 'implement', 0),
                ('none', 'u1', 'checks', 0);
     `);
     const insert = sqlite.prepare(
@@ -402,10 +403,10 @@ describe("openDatabase", () => {
     insert.run("claude", 1, "usage", usageEvent(3));
     insert.run("claude", 2, "usage", usageEvent(3));
     insert.run("claude", 3, "result", resultEvent(500, 0.05));
-    // OpenCode: the result is the events' sum, cost included.
-    insert.run("opencode", 1, "usage", usageEvent(4, 0.01));
-    insert.run("opencode", 2, "usage", usageEvent(6, 0.02));
-    insert.run("opencode", 3, "result", resultEvent(10, 0.03));
+    // Events carrying cost: the result is the events' sum, cost included.
+    insert.run("summed", 1, "usage", usageEvent(4, 0.01));
+    insert.run("summed", 2, "usage", usageEvent(6, 0.02));
+    insert.run("summed", 3, "result", resultEvent(10, 0.03));
     sqlite.close();
 
     opened = openDatabase(dir);
@@ -417,9 +418,9 @@ describe("openDatabase", () => {
       cacheWriteTokens: 0,
       costUsd: 0.05,
     });
-    const opencode = r.steps.get("opencode");
-    expect(opencode).toMatchObject({ inputTokens: 2, outputTokens: 10, cacheReadTokens: 20 });
-    expect(opencode?.costUsd).toBeCloseTo(0.03);
+    const summed = r.steps.get("summed");
+    expect(summed).toMatchObject({ inputTokens: 2, outputTokens: 10, cacheReadTokens: 20 });
+    expect(summed?.costUsd).toBeCloseTo(0.03);
     expect(r.steps.get("none")).toMatchObject({ inputTokens: 0, outputTokens: 0, costUsd: null });
   });
 
@@ -647,5 +648,114 @@ describe("openDatabase", () => {
     opened = openDatabase(dir);
     const task = createRepositories(opened.db).tasks.get("t1");
     expect(task).toMatchObject({ localBranch: null, parallel: false });
+  });
+
+  it("drops OpenCode from an existing database", () => {
+    // Build a database at the migration before OpenCode was removed.
+    const oldMigrations = join(dir, "..", "migrations-0037");
+    cpSync(MIGRATIONS_DIR, oldMigrations, { recursive: true });
+    const journalPath = join(oldMigrations, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
+      entries: { tag: string }[];
+    };
+    journal.entries = journal.entries.slice(
+      0,
+      journal.entries.findIndex((e) => e.tag === "0038_remove_opencode"),
+    );
+    expect(journal.entries.at(-1)?.tag).toBe("0037_exploration_issue");
+    writeFileSync(journalPath, JSON.stringify(journal));
+
+    mkdirSync(dir, { recursive: true });
+    const sqlite = new Database(join(dir, DB_FILENAME));
+    migrate(drizzle(sqlite), { migrationsFolder: oldMigrations });
+    const envAction = (id: string, appliedAt: string | null) =>
+      JSON.stringify({
+        kind: "update-repo-env",
+        repoId: "oc",
+        cli: "opencode",
+        set: [{ name: "OPENCODE_X", value: "1" }],
+        id,
+        appliedAt,
+      });
+    const keptEnvAction = {
+      kind: "update-repo-env",
+      repoId: "oc",
+      cli: "copilot",
+      set: [{ name: "COPILOT_X", value: "1" }],
+      id: "a3",
+      appliedAt: null,
+    };
+    const stopAction = { kind: "stop-task", taskId: "t1", id: "a2", appliedAt: null };
+    const actions = `[${envAction("a1", null)},${JSON.stringify(stopAction)}]`;
+    const appliedActions = `[${envAction("a4", "2026-01-01T00:00:00.000Z")},${JSON.stringify(keptEnvAction)},${JSON.stringify(stopAction)}]`;
+    sqlite.exec(`
+      insert into repos (id, path, name, default_cli, cli_env, created_at, updated_at)
+        values ('oc', '/code/oc', 'oc', 'opencode',
+                '{"opencode":{"A":"1"},"claude":{"B":"2"},"copilot":{"C":"3"}}', 0, 0),
+               ('cp', '/code/cp', 'cp', 'copilot', '{}', 0, 0);
+      insert into agents (id, name, models, efforts, permission_overrides, created_at, updated_at)
+        values ('a', 'Planner',
+                '{"opencode":"anthropic/claude-opus-5-5","claude":"opus"}',
+                '{"opencode":"high","copilot":"low"}',
+                '{"opencode":{"allow":["bash(npm test*)"]},"claude":{"allow":["Read"]}}', 0, 0);
+      insert into tasks (id, title, origin, repo_id, cli, agent_clis, created_at, updated_at)
+        values ('t1', 'On OpenCode', '{"kind":"free-text"}', 'oc', 'opencode',
+                '{"planner":"opencode","reviewer":"copilot"}', 0, 0),
+               ('t2', 'In Copilot repo', '{"kind":"free-text"}', 'cp', 'opencode',
+                '{"planner":"opencode"}', 0, 0),
+               ('t3', 'Untouched', '{"kind":"free-text"}', 'cp', 'claude',
+                '{"planner":"copilot"}', 0, 0);
+      insert into backlog_items (id, repo_id, title, origin, agent_clis, created_at, updated_at)
+        values ('b1', 'cp', 'Later', '{"kind":"free-text"}',
+                '{"planner":"opencode","reviewer":"claude"}', 0, 0);
+      insert into runs (id, task_id, number, created_at) values ('u1', 't1', 1, 0);
+      insert into steps (id, run_id, stage, cli, session_id, created_at)
+        values ('s1', 'u1', 'implement', 'opencode', 'ses_oc', 0),
+               ('s2', 'u1', 'checks', 'claude', 'sess-claude', 0);
+      insert into chat_messages (id, repo_id, role, text, actions, session_id, cli, created_at)
+        values ('m1', 'oc', 'assistant', 'Set it.', '${actions}', 'ses_oc', 'opencode', 0),
+               ('m2', 'oc', 'assistant', 'Again.', '${appliedActions}', 'sess-claude', 'claude', 1);
+      insert into explorations (id, title, repo_ids, created_at, updated_at)
+        values ('e1', 'Look around', '["oc"]', 0, 0);
+      insert into exploration_messages (id, exploration_id, role, text, actions, session_id, cli, created_at)
+        values ('x1', 'e1', 'assistant', 'Set it.', '${actions}', 'ses_oc', 'opencode', 0);
+      insert into settings (key, value, updated_at)
+        values ('quota', '{"opencode":{"pausedUntil":null,"strikes":1,"waiting":["t1"]},"claude":{"pausedUntil":null,"strikes":0,"waiting":[]}}', 0);
+    `);
+    sqlite.close();
+
+    opened = openDatabase(dir);
+    const r = createRepositories(opened.db);
+    expect(r.repos.get("oc")).toMatchObject({
+      defaultCli: "claude",
+      cliEnv: { claude: { B: "2" }, copilot: { C: "3" } },
+    });
+    expect(r.repos.get("oc")?.cliEnv).not.toHaveProperty("opencode");
+    expect(r.repos.list().map((repo) => repo.id)).toEqual(expect.arrayContaining(["oc", "cp"]));
+    const agent = r.agents.list().find((a) => a.id === "a");
+    expect(agent?.models).toEqual({ claude: "opus" });
+    expect(agent?.efforts).toEqual({ copilot: "low" });
+    expect(agent?.permissionOverrides).toEqual({ claude: { allow: ["Read"] } });
+    // Tasks follow their repo's (new) default CLI.
+    expect(r.tasks.get("t1")).toMatchObject({ cli: "claude", agentClis: { reviewer: "copilot" } });
+    expect(r.tasks.get("t2")).toMatchObject({ cli: "copilot", agentClis: {} });
+    expect(r.tasks.get("t3")).toMatchObject({ cli: "claude", agentClis: { planner: "copilot" } });
+    expect(r.backlogItems.get("b1")?.agentClis).toEqual({ reviewer: "claude" });
+    expect(r.steps.get("s1")).toMatchObject({ cli: null, sessionId: null });
+    expect(r.steps.get("s2")).toMatchObject({ cli: "claude", sessionId: "sess-claude" });
+    const chat = r.chatMessages.list("oc", null);
+    expect(chat.map((m) => m.actions)).toEqual([[stopAction], [keptEnvAction, stopAction]]);
+    for (const message of chat) {
+      for (const action of message.actions) expect(chatActionSchema.parse(action)).toBeTruthy();
+    }
+    expect(r.chatMessages.latestSession("oc", null)).toEqual({
+      sessionId: "sess-claude",
+      cli: "claude",
+    });
+    expect(r.explorationMessages.list("e1").map((m) => m.actions)).toEqual([[stopAction]]);
+    expect(r.explorationMessages.latestSession("e1")).toBeUndefined();
+    expect(r.settings.get("quota")).toEqual({
+      claude: { pausedUntil: null, strikes: 0, waiting: [] },
+    });
   });
 });

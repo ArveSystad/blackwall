@@ -40,19 +40,6 @@ export function mergeEnv(
   return env;
 }
 
-/** A copy of `env` without `names`, matched case-insensitively on `win32`. */
-export function omitEnv(
-  env: NodeJS.ProcessEnv,
-  names: readonly string[],
-  platform: NodeJS.Platform = process.platform,
-): NodeJS.ProcessEnv {
-  const result: NodeJS.ProcessEnv = { ...env };
-  for (const key of Object.keys(result)) {
-    if (names.some((name) => matches(key, name, platform))) delete result[key];
-  }
-  return result;
-}
-
 const REFERENCE = /\$\$|\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)/g;
 const REFERENCE_WIN32 = /\$\$|\$\{([A-Za-z_]\w*)\}|\$([A-Za-z_]\w*)|%([A-Za-z_][\w()]*)%/g;
 

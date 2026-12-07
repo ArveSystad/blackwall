@@ -82,7 +82,7 @@ describe("agent routes", () => {
       body: { name: "X", models: { codex: "o3" } },
     });
     expect(bad.status).toBe(400);
-    for (const efforts of [{ claude: "turbo" }, { opencode: "low" }]) {
+    for (const efforts of [{ claude: "turbo" }, { copilot: "turbo" }]) {
       const badEffort = await request("/api/agents", {
         method: "POST",
         body: { name: "X", efforts },

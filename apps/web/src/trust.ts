@@ -39,7 +39,7 @@ export function trustRisk(level: AgentTrustLevel): string[] {
 }
 
 function globalConfigDir(cli: AgentCli): string {
-  return cli === "copilot" ? "~/.copilot" : cli === "claude" ? "~/.claude" : "~/.config/opencode";
+  return cli === "copilot" ? "~/.copilot" : "~/.claude";
 }
 
 // The trust help dialog's copy. It describes `permissionsFor` and the adapters in
@@ -48,27 +48,25 @@ function globalConfigDir(cli: AgentCli): string {
 /**
  * The sub-agents a pipeline agent (planner, reviewer or implementer) may start,
  * per CLI: see `SUBAGENT_RULES`, `CLAUDE_BUILTIN_SUBAGENTS`,
- * `COPILOT_NO_SUBAGENT_EXCLUDED_TOOLS` and `OPENCODE_BUILTIN_SUBAGENTS` in
- * core's permissions. Planners' and reviewers' worker is read-only.
+ * `COPILOT_NO_SUBAGENT_EXCLUDED_TOOLS` in core's permissions. Planners' and
+ * reviewers' worker is read-only.
  */
 export const PIPELINE_SUBAGENTS: Record<AgentCli, string> = {
   claude: "only the Blackwall worker; built-in sub-agents are denied",
   copilot:
     "the Blackwall worker and Copilot's built-in sub-agents, which follow the same deny rules",
-  opencode: "only the Blackwall worker; built-in sub-agents are denied",
 };
 
 /**
  * The sub-agents a read-only agent may start under Trusted, per CLI: see
- * `CLAUDE_TRUSTED_TOOLS`, `SUBAGENT_RULES`, `TRUSTED_RULES` and
- * `opencodeConfig` in core's permissions. The chat has no worker, so only
- * Claude's chat reaches the repo's sub-agents.
+ * `CLAUDE_TRUSTED_TOOLS`, `SUBAGENT_RULES` and `TRUSTED_RULES` in core's
+ * permissions. The chat has no worker, so only Claude's chat reaches the
+ * repo's sub-agents.
  */
 export const READONLY_TRUSTED_SUBAGENTS: Record<AgentCli, string> = {
   claude: "the Blackwall worker and the repo's sub-agents, built-ins denied",
   copilot:
     "the Blackwall worker, the repo's sub-agents and Copilot's built-ins, same denies (chat: none)",
-  opencode: "the Blackwall worker and the repo's sub-agents, built-ins denied (chat: none)",
 };
 
 /** The two permission profiles every agent runs under, before trust is applied. */
@@ -98,7 +96,6 @@ export const TRUST_PROFILE_NOTE = "Trust is applied on top of the profile.";
 export const ALLOW_EVERYTHING_MODES: Record<AgentCli, string> = {
   claude: "bypassPermissions",
   copilot: "--allow-all",
-  opencode: "*: allow",
 };
 
 /** A per-CLI record as one line, CLIs with the same text grouped: `A: x; B, C: y`. */
@@ -145,8 +142,7 @@ export type TrustCell = string | { readOnly: string; implement: string };
 
 /**
  * What each level allows, for the help dialog's table. Mirrors `permissionsFor`,
- * `TRUSTED_RULES`, `SUBAGENT_RULES`, `OPENCODE_DENIED` and
- * `COPILOT_NO_SUBAGENT_EXCLUDED_TOOLS` in core.
+ * `TRUSTED_RULES`, `SUBAGENT_RULES` and `COPILOT_NO_SUBAGENT_EXCLUDED_TOOLS` in core.
  */
 export const TRUST_MATRIX: { capability: string; cells: Record<AgentTrustLevel, TrustCell> }[] = [
   {

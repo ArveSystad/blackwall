@@ -37,9 +37,8 @@ export function addUsage(total: StepUsageColumns, call: AgentUsage): StepUsageCo
  * An attempt's usage once its result arrived. The streamed `usage` events are
  * a lower bound for Claude (each carries its message's start-of-call usage, and
  * a sub-agent's last call is not streamed) while its result covers the whole
- * session; OpenCode's result is exactly the events' sum. So each token field
- * takes the larger of the two. The cost is the events' when they carried one
- * (OpenCode), else the result's (Claude).
+ * session. So each token field takes the larger of the two. The cost is the
+ * events' when they carried one, else the result's (Claude).
  */
 export function reconcile(
   attempt: StepUsageColumns,

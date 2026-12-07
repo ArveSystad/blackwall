@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { describe, expect, it } from "vitest";
-import { expandEnv, expandEnvValue, mergeEnv, omitEnv, withRepoEnv } from "./env.js";
+import { expandEnv, expandEnvValue, mergeEnv, withRepoEnv } from "./env.js";
 
 describe("mergeEnv", () => {
   it("replaces names that differ only in case on Windows", () => {
@@ -25,20 +25,6 @@ describe("mergeEnv", () => {
     const base = { A: "1" };
     mergeEnv(base, { A: "2" }, "win32");
     expect(base).toEqual({ A: "1" });
-  });
-});
-
-describe("omitEnv", () => {
-  it("drops names in any case on Windows", () => {
-    expect(
-      omitEnv({ opencode_config: "x", OPENCODE_CONFIG: "y", B: "b" }, ["OPENCODE_CONFIG"], "win32"),
-    ).toEqual({ B: "b" });
-  });
-
-  it("drops only the exact name elsewhere", () => {
-    expect(
-      omitEnv({ opencode_config: "x", OPENCODE_CONFIG: "y", B: "b" }, ["OPENCODE_CONFIG"], "linux"),
-    ).toEqual({ opencode_config: "x", B: "b" });
   });
 });
 
